@@ -2,6 +2,22 @@
 
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/): while below 1.0, a minor version may change the library API or report format.
 
+## [0.2.1] - 2026-12-03
+
+Found by running the GCP and Azure scanners against real accounts.
+
+### Fixed
+
+- **GCP: Cloud KMS keys could be missed.** When Cloud KMS was enabled but the KMS Inventory API was not, the key check was skipped. Keys are now listed by walking locations, key rings and keys with read-only calls, so no API has to be enabled.
+- **GCP: disabled APIs are explained, not reported as errors.** The scanner reads which APIs a project has enabled: no Compute Engine API means no load balancers to check, and the report says so.
+- **Azure: Front Door was skipped with a confusing error** on current Azure CLI versions, where its commands moved to the `front-door` extension. The report now says to run `az extension add --name front-door`.
+- Cloud CLI errors are now one readable line, with the signed-in account removed.
+- Usage guide: how to sign in when a directory requires multi-factor authentication.
+
+### Security
+
+- gcloud runs with prompts disabled and the Azure CLI with automatic extension installs disabled, so neither can enable an API or install anything during a scan.
+
 ## [0.2.0] - 2026-12-03
 
 ### Added

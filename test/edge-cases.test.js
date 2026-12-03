@@ -12,7 +12,8 @@ import { describeJwk, classifyJwks, normaliseJwksTarget, isInternalHost } from '
 import { makeKubectl } from '../src/scan-k8s.js';
 import { makeAz, scanAzure } from '../src/scan-azure.js';
 import { makeGcloud } from '../src/scan-gcp.js';
-import { quoteForCmd, mapLimit, checkArgs } from '../src/cli-runner.js';
+import { quoteForCmd, mapLimit, checkArgs, friendlyError } from '../src/cli-runner.js';
+import { scanGcp } from '../src/scan-gcp.js';
 import { scanManifest, baseCodename, nodeImageProblem, parseImage } from '../src/scan-deps.js';
 import { scanApache, scanEnvoy, rsaKxSuites, parseOpensslVersion, scanHaproxy } from '../src/scan-web.js';
 import { scanVpnText } from '../src/scan-vpn.js';
@@ -137,6 +138,46 @@ test('az and gcloud guards: exact read-only commands only', async () => {
     assert.equal(checkArgs(['keyvault', 'key', 'show', '--vault-name', 'v', '--name', 'k'], new Set(['keyvault key show']), { '--vault-name': false, '--name': false }), null);
 });
 
+test('cloud CLI errors become one readable line, without the signed-in account', () => {
+    const disabled = 'ERROR: (gcloud.kms.inventory.list-keys) [someone@example.com] does not have permission to access projects instance [p]\n- \'@type\': type.googleapis.com/google.rpc.ErrorInfo\n  metadata:\n    serviceTitle: KMS Inventory API\n  reason: SERVICE_DISABLED\n[]';
+    assert.equal(friendlyError(disabled, 1), 'KMS Inventory API is not enabled in this project');
+    const denied = 'WARNING: something\nERROR: (gcloud.compute.ssl-policies.list) Some requests did not succeed: Required permission for user@corp.example.org\n';
+    assert.equal(friendlyError(denied, 1), 'Some requests did not succeed: Required permission for [account]');
+    assert.equal(friendlyError('', 3), 'exit code 3');
+});
+
+test('GCP: disabled APIs mean nothing to check, except KMS keys hidden behind a disabled inventory API', async () => {
+    const run = (enabledApis) => scanGcp({ project: 'demo-project', gcloud: async (args) => {
+        const key = args.filter((a) => !a.startsWith('-')).join(' ');
+        if (key === 'services list') return enabledApis.map((n) => ({ config: { name: n } }));
+        throw new Error(`should not be called: ${key}`);
+    } });
+    const none = await run([]);
+    assert.ok(none.notes.some((n) => /Compute Engine API is not enabled.*no load balancer/.test(n)));
+    assert.ok(none.notes.some((n) => /Cloud KMS API is not enabled.*no KMS keys/.test(n)));
+    assert.ok(none.notes.some((n) => /Cloud SQL Admin API is not enabled/.test(n)));
+    assert.ok(!none.notes.some((n) => /skipped|should not be called/.test(n)), none.notes.join('\n'));
+});
+
+test('GCP: with Cloud KMS on but its inventory API off, keys are found by walking locations and key rings', async () => {
+    const r = await scanGcp({ project: 'demo-project', gcloud: async (args) => {
+        const key = args.filter((a) => !a.startsWith('-')).join(' ');
+        if (key === 'services list') return [{ config: { name: 'cloudkms.googleapis.com' } }];
+        if (key === 'kms locations list') return [{ locationId: 'global' }, { locationId: 'us' }];
+        if (key === 'kms keyrings list global') return [{ name: 'projects/demo-project/locations/global/keyRings/r1' }];
+        if (key === 'kms keyrings list us') throw new Error('Permission denied');
+        if (key === 'kms keys list global r1') return [
+            { name: 'projects/demo-project/locations/global/keyRings/r1/cryptoKeys/sign', purpose: 'ASYMMETRIC_SIGN', versionTemplate: { algorithm: 'RSA_SIGN_PSS_2048_SHA256' } },
+            { name: 'projects/demo-project/locations/global/keyRings/r1/cryptoKeys/disk', purpose: 'ENCRYPT_DECRYPT', versionTemplate: { algorithm: 'GOOGLE_SYMMETRIC_ENCRYPTION' } },
+        ];
+        throw new Error(`should not be called: ${key}`);
+    } });
+    assert.deepEqual(rules(r), ['GCP_KEY_RSA'], 'the RSA signing key is reported; the symmetric key is not');
+    assert.equal(r.inventory.filter((i) => i.kind === 'gcp-kms-key').length, 2);
+    assert.ok(r.notes.some((n) => /2 location\(s\) and 1 key ring/.test(n)));
+    assert.ok(r.notes.some((n) => /1 location\(s\) or key ring\(s\) could not be read \(Permission denied\)/.test(n)));
+});
+
 test('Windows quoting: ordinary names pass, cmd.exe syntax is refused', () => {
     assert.equal(quoteForCmd('Visual Studio Enterprise'), '"Visual Studio Enterprise"');
     assert.equal(quoteForCmd('rg(prod) & co'), '"rg(prod) & co"');
@@ -176,6 +217,18 @@ test('reports record scanned paths relative to the working folder, never the ful
     assert.deepEqual(r.inputs.code, ['examples/sample-app']);
     const json = JSON.stringify(r);
     for (const form of [JSON.stringify(process.cwd()).slice(1, -1), process.cwd().replace(/\\/g, '/')]) assert.ok(!json.includes(form), `no absolute working-folder path (${form}) anywhere in the report`);
+});
+
+test('Azure: a missing Front Door CLI extension is explained, not reported as a failure', async () => {
+    const az = async (args) => {
+        const key = args.filter((a) => !a.startsWith('-')).join(' ');
+        if (key === 'account show') return { id: 'x' };
+        if (key.startsWith('afd')) throw new Error("'afd' is misspelled or not recognized by the system.");
+        return [];
+    };
+    const r = await scanAzure({ az });
+    assert.ok(r.notes.some((n) => /Front Door: not checked.*az extension add --name front-door/.test(n)));
+    assert.ok(!r.notes.some((n) => /skipped/.test(n)), r.notes.join('\n'));
 });
 
 test('runChecks validates every option and every target before any network call', async () => {

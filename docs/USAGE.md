@@ -50,7 +50,7 @@ docker run --rm -v "$PWD:/scan" ghcr.io/genieincodebottle/pqc-readiness-check co
 | `vpn` | `pqc-check vpn swanctl.conf wg0.conf client.ovpn` | Copy the configs, or pass a folder. Keys in them are never shown |
 | `aws` | `pqc-check aws --profile your-readonly-profile --regions us-east-1,eu-west-1` | The [AWS CLI](https://aws.amazon.com/cli/), signed in. A read-only profile is enough |
 | `k8s` (experimental) | `pqc-check k8s --context your-context` | `kubectl` signed in. The built-in `view` role is enough |
-| `azure` (experimental) | `pqc-check azure --subscription your-subscription-id` | The [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), `az login`, the Reader role (Key Vault Reader for key types) |
+| `azure` (experimental) | `pqc-check azure --subscription your-subscription-id` | The [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), `az login`, the Reader role (Key Vault Reader for key types). For Front Door, also `az extension add --name front-door` |
 | `gcp` (experimental) | `pqc-check gcp --project your-project-id` | The [gcloud CLI](https://cloud.google.com/sdk/docs/install), `gcloud auth login`, the Viewer role |
 | `all` | `pqc-check all --config pqc.config.json` | Copy the [example config](../examples/pqc.config.example.json). Paths in it are relative to the config file |
 
@@ -188,4 +188,6 @@ console.log(report.summary.worst, report.plan[0]?.title);
 | A host shows as unreachable | Check the spelling, and that the site opens in a browser on the same machine |
 | `Ignore file: line N: unknown rule id` | Fix that line of `.pqcignore`; every id is in [RULES.md](RULES.md) |
 | `--out ... would overwrite the --config file` | Choose a different `--out` name |
+| `az login`: AADSTS50076, "you must use multi-factor authentication" | Sign in to that directory directly: `az login --tenant <tenant-id>` (add `--use-device-code` if the browser loops) |
+| Azure: "Front Door: not checked" | Add the extension: `az extension add --name front-door`. The scanner never installs extensions itself |
 | GitHub Action: code scanning upload fails | Add `security-events: write`. Private repositories also need code scanning enabled; reports are still saved as an artifact |

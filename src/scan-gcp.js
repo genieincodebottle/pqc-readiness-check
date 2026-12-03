@@ -2,22 +2,25 @@
 // "kms inventory list-keys". Covers load balancer SSL policies and the proxies that use them,
 // Compute SSL certificates, Cloud KMS key algorithms and Cloud SQL TLS enforcement.
 import { X509Certificate } from 'node:crypto';
-import { runCli, sectionRunner, checkArgs } from './cli-runner.js';
+import { runCli, sectionRunner, checkArgs, mapLimit } from './cli-runner.js';
 
 // Exactly these reads. Anything else is refused before it reaches the gcloud CLI.
 const GCLOUD_COMMANDS = new Set([
     'config get-value project', 'compute ssl-policies list', 'compute target-https-proxies list', 'compute target-ssl-proxies list',
-    'compute ssl-certificates list', 'kms inventory list-keys', 'sql instances list',
+    'compute ssl-certificates list', 'kms inventory list-keys', 'sql instances list', 'services list',
+    'kms locations list', 'kms keyrings list', 'kms keys list',
 ]);
+const GCLOUD_FLAGS = { '--enabled': true, '--location': false, '--keyring': false };
 
 export function makeGcloud({ project } = {}) {
     if (project != null && !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$|^[a-z0-9.-]+:[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(String(project))) {
         throw new Error(`"${project}" is not a GCP project id (6 to 30 lowercase letters, digits and hyphens).`);
     }
     return function gcloud(args) {
-        const problem = checkArgs(args, GCLOUD_COMMANDS);
+        const problem = checkArgs(args, GCLOUD_COMMANDS, GCLOUD_FLAGS);
         if (problem) return Promise.reject(new Error(`refusing gcloud call (${problem})`));
-        return runCli('gcloud', [...args, '--format=json', ...(project ? [`--project=${project}`] : [])], { windowsCmd: true });
+        // No prompts: gcloud must never be able to "enable an API and retry" on our behalf.
+        return runCli('gcloud', [...args, '--format=json', ...(project ? [`--project=${project}`] : [])], { windowsCmd: true, env: { CLOUDSDK_CORE_DISABLE_PROMPTS: '1' } });
     };
 }
 
@@ -58,7 +61,20 @@ export async function scanGcp({ project, gcloud = makeGcloud({ project }) } = {}
         return out;
     }
 
-    await section('SSL policies and proxies', async () => {
+    // Which APIs are on decides what can exist: no Compute API means no load balancers, and so on.
+    // KMS needs care: keys can exist (cloudkms on) while the inventory API that lists them is off.
+    let enabled = null;
+    try {
+        const svc = await gcloud(['services', 'list', '--enabled']);
+        if (Array.isArray(svc)) enabled = new Set(svc.map((s) => s?.config?.name || String(s?.name || '').split('/').pop()).filter(Boolean));
+    } catch (e) { out.notes.push(`GCP: could not list enabled APIs (${e.message}); every section is tried.`); }
+    const off = (api) => enabled !== null && !enabled.has(api);
+    const needs = async (api, title, what, name, fn) => {
+        if (off(api)) { out.notes.push(`GCP ${name}: the ${title} API is not enabled in this project, so it has no ${what} to check.`); return; }
+        await section(name, fn);
+    };
+
+    await needs('compute.googleapis.com', 'Compute Engine', 'load balancer SSL policies or proxies', 'SSL policies and proxies', async () => {
         const policies = new Map();
         for (const p of await list(['compute', 'ssl-policies', 'list'])) {
             policies.set(p.selfLink, p);
@@ -74,7 +90,7 @@ export async function scanGcp({ project, gcloud = makeGcloud({ project }) } = {}
         }
     });
 
-    await section('SSL certificates', async () => {
+    await needs('compute.googleapis.com', 'Compute Engine', 'SSL certificates', 'SSL certificates', async () => {
         for (const c of await list(['compute', 'ssl-certificates', 'list'])) {
             const target = `ssl-certificate ${c.name}`;
             const key = c.certificate ? certKey(c.certificate) : null;
@@ -85,8 +101,22 @@ export async function scanGcp({ project, gcloud = makeGcloud({ project }) } = {}
         out.notes.push('GCP: Certificate Manager certificates are not checked yet. Probe your load balancer hosts with the hosts check to see the served key.');
     });
 
-    await section('Cloud KMS keys', async () => {
-        const keys = await list(['kms', 'inventory', 'list-keys']);
+    // Without the inventory API, walk locations -> key rings -> keys with plain list calls.
+    const walkKms = async () => {
+        const locations = (await list(['kms', 'locations', 'list'])).map((l) => l.locationId).filter((l) => typeof l === 'string');
+        const keys = [];
+        let failed = 0, firstError = '';
+        const fail = (_x, e) => { failed += 1; if (!firstError) firstError = e.message; };
+        const rings = (await mapLimit(locations, 8, async (loc) => (await list(['kms', 'keyrings', 'list', '--location', loc])).map((r) => ({ loc, ring: String(r.name).split('/').pop() })), fail)).flat().filter(Boolean);
+        await mapLimit(rings, 8, async ({ loc, ring }) => { keys.push(...await list(['kms', 'keys', 'list', '--location', loc, '--keyring', ring])); }, fail);
+        if (failed) out.notes.push(`GCP Cloud KMS keys: ${failed} location(s) or key ring(s) could not be read (${firstError}).`);
+        out.notes.push(`GCP Cloud KMS keys: listed through ${locations.length} location(s) and ${rings.length} key ring(s), because the KMS Inventory API is not enabled.`);
+        return keys;
+    };
+
+    if (off('cloudkms.googleapis.com')) out.notes.push('GCP Cloud KMS keys: the Cloud KMS API is not enabled in this project, so it has no KMS keys to check.');
+    else await section('Cloud KMS keys', async () => {
+        const keys = off('kmsinventory.googleapis.com') ? await walkKms() : await list(['kms', 'inventory', 'list-keys']);
         for (const k of keys) {
             const alg = k.primary?.algorithm || k.versionTemplate?.algorithm || '?';
             const fam = kmsFamily(alg);
@@ -96,7 +126,7 @@ export async function scanGcp({ project, gcloud = makeGcloud({ project }) } = {}
         }
     });
 
-    await section('Cloud SQL instances', async () => {
+    await needs('sqladmin.googleapis.com', 'Cloud SQL Admin', 'Cloud SQL instances', 'Cloud SQL instances', async () => {
         for (const i of await list(['sql', 'instances', 'list'])) {
             const ip = i.settings?.ipConfiguration || {};
             const mode = ip.sslMode || (ip.requireSsl ? 'ENCRYPTED_ONLY (requireSsl)' : 'ALLOW_UNENCRYPTED_AND_ENCRYPTED');

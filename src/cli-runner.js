@@ -15,13 +15,25 @@ export function quoteForCmd(arg) {
     return `"${arg}"`;
 }
 
-export function runCli(bin, args, { json = true, timeoutMs = 120000, windowsCmd = false } = {}) {
+/**
+ * One readable line from a CLI's error output. Cloud CLIs print long multi-line errors that
+ * include the signed-in account; reports get a short reason with email addresses removed.
+ */
+export function friendlyError(stderr, code) {
+    const t = String(stderr ?? '');
+    if (/reason:\s*SERVICE_DISABLED/.test(t)) return `${(/serviceTitle:\s*(.+)/.exec(t)?.[1] || 'the API').trim()} is not enabled in this project`;
+    const lines = t.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const line = lines.find((l) => /^ERROR:/.test(l)) || lines.pop() || `exit code ${code}`;
+    return line.replace(/^ERROR:\s*(\([^)]*\)\s*)?/, '').replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[account]').slice(0, 300);
+}
+
+export function runCli(bin, args, { json = true, timeoutMs = 120000, windowsCmd = false, env = {} } = {}) {
     const shell = windowsCmd && process.platform === 'win32';
     let argv;
     try { argv = shell ? args.map(quoteForCmd) : args; } catch (e) { return Promise.reject(e); }
     return new Promise((resolve, reject) => {
         let child;
-        try { child = spawn(bin, argv, { shell, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return reject(new Error(`${bin}: ${e.message}`)); }
+        try { child = spawn(bin, argv, { shell, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } }); } catch (e) { return reject(new Error(`${bin}: ${e.message}`)); }
         const out = [], err = [];
         let size = 0, settled = false;
         const finish = (fn, v) => { if (settled) return; settled = true; clearTimeout(timer); fn(v); };
@@ -38,8 +50,7 @@ export function runCli(bin, args, { json = true, timeoutMs = 120000, windowsCmd 
             const stderr = Buffer.concat(err).toString('utf8');
             if (code !== 0) {
                 if (/is not recognized as an internal or external command|command not found/i.test(stderr)) return finish(reject, new Error(`${bin} CLI not found on PATH`));
-                const msg = stderr.trim().split(/\r?\n/).filter(Boolean).pop() || `exit code ${code}`;
-                return finish(reject, new Error(msg.replace(/^ERROR:\s*/, '')));
+                return finish(reject, new Error(friendlyError(stderr, code)));
             }
             const stdout = Buffer.concat(out).toString('utf8').trim();
             if (!json) return finish(resolve, stdout);

@@ -19,7 +19,8 @@ export function makeAz({ subscription } = {}) {
     return function az(args) {
         const problem = checkArgs(args, AZ_COMMANDS, AZ_FLAGS);
         if (problem) return Promise.reject(new Error(`refusing az call (${problem})`));
-        return runCli('az', [...args, '--output', 'json', ...(subscription ? ['--subscription', subscription] : [])], { windowsCmd: true });
+        // Never let az install a CLI extension on its own, and keep warnings out of the JSON.
+        return runCli('az', [...args, '--output', 'json', ...(subscription ? ['--subscription', subscription] : [])], { windowsCmd: true, env: { AZURE_EXTENSION_USE_DYNAMIC_INSTALL: 'no', AZURE_CORE_ONLY_SHOW_ERRORS: 'true' } });
     };
 }
 
@@ -68,7 +69,17 @@ export async function scanAzure({ subscription, az = makeAz({ subscription }) } 
     });
 
     await section('Front Door custom domains', async () => {
-        for (const prof of await list(['afd', 'profile', 'list'])) {
+        // Recent Azure CLI versions ship Front Door commands as an extension. The scanner never
+        // installs one by itself, so say exactly what to add.
+        let profiles;
+        try { profiles = await list(['afd', 'profile', 'list']); } catch (e) {
+            if (/not recognized|extension/i.test(e.message)) {
+                out.notes.push('Azure Front Door: not checked. It needs the Azure CLI "front-door" extension. Add it with: az extension add --name front-door, then run the scan again.');
+                return;
+            }
+            throw e;
+        }
+        for (const prof of profiles) {
             for (const d of await list(['afd', 'custom-domain', 'list', '--profile-name', prof.name, '--resource-group', prof.resourceGroup])) {
                 const min = d.tlsSettings?.minimumTlsVersion;
                 const target = `front-door ${prof.name} ${d.hostName || d.name}`;
