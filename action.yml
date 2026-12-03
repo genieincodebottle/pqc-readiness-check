@@ -1,0 +1,161 @@
+name: PQC Readiness Check
+description: Find RSA and elliptic-curve cryptography in code, configs, endpoints and clouds, rate post-quantum risk, and report it to code scanning.
+author: genieincodebottle
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  command:
+    description: "What to check: code, hosts, ssh, jwks, dnssec, nginx, apache, haproxy, envoy, vpn, aws, k8s, azure, gcp, or all (with config)."
+    default: code
+  targets:
+    description: "Space-separated paths, hosts or URLs for the command. For code, the default is the repository root."
+    default: "."
+  config:
+    description: "Config file for command: all."
+    default: ""
+  fail-on:
+    description: "Fail the job on a finding at or above this level: low, medium, high, critical, or none."
+    default: high
+  baseline:
+    description: "An earlier JSON report. Only findings that are new since then fail the job."
+    default: ""
+  ignore-file:
+    description: "Ignore file of accepted findings. Default: .pqcignore in the working directory, if present."
+    default: ""
+  output:
+    description: "Report base path, without extension."
+    default: pqc-report
+  upload-sarif:
+    description: "Upload findings to GitHub code scanning (needs permission security-events: write)."
+    default: "true"
+  cbom:
+    description: "Also write a CycloneDX 1.6 cryptographic bill of materials (<output>.cdx.json)."
+    default: "true"
+  upload-artifact:
+    description: "Upload the reports (Markdown, HTML, JSON, SARIF, CBOM) as a workflow artifact."
+    default: "true"
+  artifact-name:
+    description: "Name of the uploaded artifact."
+    default: pqc-readiness-report
+  args:
+    description: "Extra command-line options, for example: --exclude test/** --shelf-life 10"
+    default: ""
+  node-version:
+    description: "Node.js version to run with (22 or later, built with OpenSSL 3.5 or later)."
+    default: "24"
+
+outputs:
+  worst:
+    description: "Highest severity found: info, low, medium, high or critical."
+    value: ${{ steps.scan.outputs.worst }}
+  findings:
+    description: "Number of findings to act on (not counting info)."
+    value: ${{ steps.scan.outputs.findings }}
+  new:
+    description: "Findings that are new since the baseline (empty without a baseline)."
+    value: ${{ steps.scan.outputs.new }}
+  report:
+    description: "Path of the Markdown report."
+    value: ${{ steps.scan.outputs.report }}
+  sarif:
+    description: "Path of the SARIF file."
+    value: ${{ steps.scan.outputs.sarif }}
+  cbom:
+    description: "Path of the CBOM file (empty when cbom is false)."
+    value: ${{ steps.scan.outputs.cbom }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Run pqc-readiness-check
+      id: scan
+      shell: bash
+      # Inputs reach the script through environment variables only, never pasted into it,
+      # so a crafted input cannot run shell commands.
+      env:
+        IN_COMMAND: ${{ inputs.command }}
+        IN_TARGETS: ${{ inputs.targets }}
+        IN_CONFIG: ${{ inputs.config }}
+        IN_FAIL_ON: ${{ inputs.fail-on }}
+        IN_BASELINE: ${{ inputs.baseline }}
+        IN_IGNORE: ${{ inputs.ignore-file }}
+        IN_OUTPUT: ${{ inputs.output }}
+        IN_CBOM: ${{ inputs.cbom }}
+        IN_ARGS: ${{ inputs.args }}
+        CLI: ${{ github.action_path }}/bin/pqc-check.js
+      run: |
+        set -u
+        # Never report a previous run's results if this run fails.
+        rm -f -- "$IN_OUTPUT.md" "$IN_OUTPUT.json" "$IN_OUTPUT.html" "$IN_OUTPUT.sarif" "$IN_OUTPUT.cdx.json"
+        args=("$IN_COMMAND")
+        if [ "$IN_COMMAND" = "all" ]; then
+          [ -n "$IN_CONFIG" ] || { echo "::error::command all needs the config input"; exit 1; }
+          args+=(--config "$IN_CONFIG")
+        elif [ -n "$IN_TARGETS" ] && ! [[ "$IN_COMMAND" =~ ^(aws|k8s|azure|gcp)$ ]]; then
+          read -r -a targets <<< "$IN_TARGETS"
+          args+=("${targets[@]}")
+        fi
+        args+=(--out "$IN_OUTPUT" --html --sarif --summary "$GITHUB_STEP_SUMMARY")
+        [ "$IN_CBOM" = "true" ] && args+=(--cbom)
+        [ -n "$IN_FAIL_ON" ] && [ "$IN_FAIL_ON" != "none" ] && args+=(--fail-on "$IN_FAIL_ON")
+        [ -n "$IN_BASELINE" ] && args+=(--baseline "$IN_BASELINE")
+        [ -n "$IN_IGNORE" ] && args+=(--ignore-file "$IN_IGNORE")
+        if [ -n "$IN_ARGS" ]; then read -r -a extra <<< "$IN_ARGS"; args+=("${extra[@]}"); fi
+
+        set +e
+        node "$CLI" "${args[@]}"
+        code=$?
+        set -e
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        if [ -f "$IN_OUTPUT.json" ]; then
+          node -e '
+            const r = require(require("path").resolve(process.argv[1] + ".json"));
+            const real = r.findings.filter((f) => f.severity !== "info").length;
+            const out = [`worst=${r.summary.worst}`, `findings=${real}`, `new=${r.baseline ? r.baseline.new : ""}`];
+            require("fs").appendFileSync(process.env.GITHUB_OUTPUT, out.join("\n") + "\n");
+          ' "$IN_OUTPUT"
+          echo "report=$IN_OUTPUT.md" >> "$GITHUB_OUTPUT"
+          echo "sarif=$IN_OUTPUT.sarif" >> "$GITHUB_OUTPUT"
+          [ "$IN_CBOM" = "true" ] && echo "cbom=$IN_OUTPUT.cdx.json" >> "$GITHUB_OUTPUT"
+        fi
+        exit 0
+
+    - name: Upload to code scanning
+      if: ${{ always() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif != '' }}
+      continue-on-error: true
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif }}
+        category: pqc-readiness-check
+
+    - name: Upload reports
+      if: ${{ always() && inputs.upload-artifact == 'true' && steps.scan.outputs.report != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: |
+          ${{ inputs.output }}.md
+          ${{ inputs.output }}.html
+          ${{ inputs.output }}.json
+          ${{ inputs.output }}.sarif
+          ${{ inputs.output }}.cdx.json
+        if-no-files-found: ignore
+
+    - name: Result
+      shell: bash
+      env:
+        CODE: ${{ steps.scan.outputs.exit-code }}
+        IN_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        case "$CODE" in
+          0) echo "No findings at or above ${IN_FAIL_ON}." ;;
+          2) echo "::error::Findings at or above ${IN_FAIL_ON}. See the job summary and the report artifact."; exit 1 ;;
+          *) echo "::error::pqc-readiness-check did not complete (exit ${CODE:-unknown}). See the log above."; exit 1 ;;
+        esac

@@ -11,11 +11,20 @@ const probe = (p) => ({ target: 'example.com:443', hybrid: ok(), rsaKx: refused(
 const rules = (c) => c.findings.map((f) => f.rule).sort();
 
 test('parseTarget: schemes, paths, ports, IPv4 and IPv6', () => {
-    assert.deepEqual(parseTarget('https://Example.com/path?q=1'), { host: 'example.com', port: 443 });
-    assert.deepEqual(parseTarget('example.com:8443'), { host: 'example.com', port: 8443 });
-    assert.deepEqual(parseTarget('192.0.2.10:443'), { host: '192.0.2.10', port: 443 });
-    assert.deepEqual(parseTarget('[2001:db8::1]:8443'), { host: '2001:db8::1', port: 8443 });
-    assert.deepEqual(parseTarget('2001:db8::1'), { host: '2001:db8::1', port: 443 });
+    assert.deepEqual(parseTarget('https://Example.com/path?q=1'), { host: 'example.com', port: 443, proto: 'https' });
+    assert.deepEqual(parseTarget('example.com:8443'), { host: 'example.com', port: 8443, proto: 'https' });
+    assert.deepEqual(parseTarget('192.0.2.10:443'), { host: '192.0.2.10', port: 443, proto: 'https' });
+    assert.deepEqual(parseTarget('[2001:db8::1]:8443'), { host: '2001:db8::1', port: 8443, proto: 'https' });
+    assert.deepEqual(parseTarget('2001:db8::1'), { host: '2001:db8::1', port: 443, proto: 'https' });
+});
+
+test('parseTarget: STARTTLS and other TLS protocols get their default ports', () => {
+    assert.deepEqual(parseTarget('smtp://mail.example.com'), { host: 'mail.example.com', port: 25, proto: 'smtp' });
+    assert.deepEqual(parseTarget('submission://mail.example.com'), { host: 'mail.example.com', port: 587, proto: 'submission' });
+    assert.deepEqual(parseTarget('imap://mail.example.com:1143'), { host: 'mail.example.com', port: 1143, proto: 'imap' });
+    assert.deepEqual(parseTarget('postgres://db.example.com'), { host: 'db.example.com', port: 5432, proto: 'postgres' });
+    assert.deepEqual(parseTarget('imaps://mail.example.com'), { host: 'mail.example.com', port: 993, proto: 'imaps' });
+    assert.throws(() => parseTarget('ftp://example.com'), /scheme|protocol/i);
 });
 
 test('parseTarget rejects bad input', () => {

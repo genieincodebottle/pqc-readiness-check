@@ -1,15 +1,25 @@
 {
-  "hosts": ["your-domain.com", "api.your-domain.com", "internal.your-domain.com:8443"],
+  "hosts": ["your-domain.com", "api.your-domain.com", "internal.your-domain.com:8443", "submission://mail.your-domain.com"],
+  "ssh": ["your-server.com"],
+  "jwks": ["login.your-domain.com"],
+  "dnssec": ["your-domain.com"],
   "code": ["./src", "./server"],
   "exclude": ["test/fixtures/**", "*.spec.js"],
   "nginx": {
     "config": "./nginx-T.txt",
     "nginxV": "./nginx-V.txt"
   },
+  "apache": { "config": "./httpd.conf", "openssl": "3.0.13" },
+  "haproxy": { "config": "./haproxy.cfg", "openssl": "3.5.1" },
+  "envoy": { "config": "./envoy.yaml" },
+  "vpn": ["./vpn-configs"],
   "aws": {
     "profile": "your-readonly-profile",
     "regions": ["us-east-1", "eu-west-1"]
   },
+  "k8s": { "context": "your-context" },
+  "azure": { "subscription": "your-subscription-id" },
+  "gcp": { "project": "your-project-id" },
   "shelfLifeYears": 7,
   "migrationYears": 3,
   "horizonYear": 2035

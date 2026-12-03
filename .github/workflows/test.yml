@@ -12,9 +12,52 @@ jobs:
       matrix:
         node: [22, 24]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
       - run: node -p "'OpenSSL ' + process.versions.openssl"
       - run: npm test
+
+  # Runs the GitHub Action from this checkout, the way users run it.
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: pqc
+        uses: ./
+        with:
+          command: code
+          targets: examples/sample-app
+          fail-on: none
+          upload-sarif: "false"
+          upload-artifact: "false"
+      - name: Check the action outputs
+        env:
+          WORST: ${{ steps.pqc.outputs.worst }}
+          FINDINGS: ${{ steps.pqc.outputs.findings }}
+          SARIF: ${{ steps.pqc.outputs.sarif }}
+          CBOM: ${{ steps.pqc.outputs.cbom }}
+        run: |
+          echo "worst=$WORST findings=$FINDINGS"
+          test "$WORST" = "high"
+          test "$FINDINGS" -gt 0
+          test -s "$SARIF"
+          test -s "$CBOM"
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t pqc-check:test .
+      - name: The image runs and scans a mounted folder as a non-root user
+        run: |
+          docker run --rm pqc-check:test --version
+          docker run --rm -v "$PWD/examples:/scan:ro" pqc-check:test code sample-app --out /tmp/r --sarif --cbom
+          docker run --rm --entrypoint id pqc-check:test -u | grep -qv '^0$'

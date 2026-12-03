@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/genieincodebottle/pqc-readiness-check/security/advisories/new
+    about: Report privately. Please do not open a public issue.
+  - name: Background on the post-quantum migration
+    url: https://aimlcompanion.ai/blog/moving-from-rsa-to-post-quantum-cryptography-2026
+    about: The threat, the new NIST algorithms and how to migrate, in plain language.

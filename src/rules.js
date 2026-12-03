@@ -9,6 +9,8 @@
 //   (harvest now, decrypt later). Signatures and authentication are false: a forger
 //   needs the break at the moment of forging.
 
+import { EXTRA_RULES, EXTRA_REFERENCES } from './rules-extra.js';
+
 export const SEVERITIES = ['info', 'low', 'medium', 'high', 'critical'];
 
 export const RULES = {
@@ -267,6 +269,7 @@ export const RULES = {
         impact: 'Some post-quantum support is already in place.',
         mitigation: [], refs: ['FIPS203', 'FIPS204'],
     },
+    ...EXTRA_RULES,
 };
 
 export const REFERENCES = {
@@ -278,4 +281,5 @@ export const REFERENCES = {
     'AWS-PQC': ['AWS post-quantum cryptography', 'https://aws.amazon.com/security/post-quantum-cryptography/'],
     'AWS-CF-PQ': ['CloudFront TLS policy with post-quantum support', 'https://aws.amazon.com/about-aws/whats-new/2025/09/amazon-cloudfront-TLS-policy-post-quantum-support/'],
     'AWS-CF-SIGNERS': ['CloudFront signers for signed URLs and cookies', 'https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-trusted-signers.html'],
+    ...EXTRA_REFERENCES,
 };

@@ -1,0 +1,15 @@
+# Keeps pinned GitHub Actions and the Docker base image current. The tool itself has no
+# npm dependencies.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

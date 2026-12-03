@@ -1,0 +1,24 @@
+name: New check
+description: Ask for a new source to scan or a new rule.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should be checked
+      description: The system, file or protocol, and what RSA or elliptic-curve use it can hide.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How it can be read without changing anything
+      description: A read-only CLI command, a public endpoint, or a config file format.
+  - type: dropdown
+    id: help
+    attributes:
+      label: Can you help?
+      options:
+        - I can test it against a real system
+        - I can write the pull request
+        - Not right now

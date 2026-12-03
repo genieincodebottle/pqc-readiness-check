@@ -1,6 +1,11 @@
 node_modules/
+*.tgz
+# Reports describe your infrastructure: keep them out of git.
 /pqc-report.md
 /pqc-report.json
+/pqc-report.html
+/pqc-report.sarif
+/pqc-report.cdx.json
 *.report.md
 *.report.json
 /nginx-T.txt

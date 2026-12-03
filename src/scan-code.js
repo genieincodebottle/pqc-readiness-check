@@ -2,7 +2,8 @@
 // legacy TLS, committed private keys, and where post-quantum algorithms already appear.
 // Pattern-based: it points you at lines to review, it does not prove how a key is used.
 import { readdirSync, statSync, readFileSync, existsSync } from 'node:fs';
-import { join, relative, extname, basename, dirname, resolve } from 'node:path';
+import { join, relative, extname, basename, dirname, resolve, sep } from 'node:path';
+import { manifestKind, scanManifest } from './scan-deps.js';
 
 const CODE_EXT = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts', '.jsx', '.py', '.go', '.java', '.kt', '.kts', '.scala',
     '.cs', '.rb', '.php', '.rs', '.swift', '.c', '.cc', '.cpp', '.h', '.hpp', '.tf', '.hcl', '.yaml', '.yml', '.toml',
@@ -72,6 +73,7 @@ function classify(name) {
     const lower = name.toLowerCase();
     if (KEY_EXT.has(ext)) return { keyFile: true, sensitive: false };
     if (SENSITIVE_NAME.test(name)) return { keyFile: false, sensitive: true };
+    if (manifestKind(name)) return { keyFile: false, sensitive: false, manifest: true };
     if (CODE_EXT.has(ext) || EXTRA_NAMES.has(lower) || lower.startsWith('dockerfile.')) return { keyFile: false, sensitive: false };
     return null;
 }
@@ -121,9 +123,15 @@ export function scanCode(paths, { exclude = [] } = {}) {
             try { text = readFileSync(f.path, 'utf8'); } catch { stats.unreadable += 1; continue; }
             if (text.includes('\u0000')) continue; // binary
             stats.files += 1;
-            const hits = scanText(text, f);
+            const name = basename(f.path);
+            // Manifests get the dependency scan; Dockerfiles also get the code patterns (ssh-keygen -t rsa, ...).
+            const hits = f.manifest
+                ? [...scanManifest(name, text), ...(/docker|container/i.test(name) ? scanText(text, f) : [])]
+                : scanText(text, f);
             if (!hits.length) continue;
             const target = `${prefix}/${f.rel}`;
+            // Path from the working folder, with forward slashes: what code-scanning services need.
+            const file = relative(process.cwd(), f.path).split(sep).join('/');
             const byRule = new Map();
             for (const h of hits) {
                 if (!byRule.has(h.rule)) byRule.set(h.rule, []);
@@ -132,7 +140,7 @@ export function scanCode(paths, { exclude = [] } = {}) {
             }
             for (const [rule, hs] of byRule) {
                 const first = hs[0];
-                out.findings.push({ rule, target, source: 'code', evidence: `${hs.length} line(s), first at line ${first.line}: ${first.snippet}`, locations: hs.map((h) => h.line) });
+                out.findings.push({ rule, target, file, source: 'code', evidence: `${hs.length} line(s), first at line ${first.line}: ${first.snippet}`, locations: hs.map((h) => h.line) });
             }
             out.inventory.push({ asset: target, kind: 'code', algorithms: [...new Set(hits.map((h) => h.label))] });
         }

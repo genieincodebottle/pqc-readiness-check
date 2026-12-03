@@ -1,7 +1,7 @@
 # Post-quantum readiness report
 
-Generated 2026-12-03T11:09:46.588Z by pqc-readiness-check 0.1.0 (Node 22.23.4, OpenSSL 3.5.9).
-Scanned: code in C:\projects\pqc-readiness-check\examples\sample-app; nginx config.
+Generated 2026-12-03T13:26:05.197Z by pqc-readiness-check 0.2.0 (Node 22.23.4, OpenSSL 3.5.9).
+Scanned: code in sample-app; nginx config.
 
 ## Summary
 
@@ -80,6 +80,7 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 - **Why it matters**: Data or keys encrypted this way can be decrypted later, including copies taken today.
 - **Broken by**: quantum computer, factoring break
 - **Note**: Raised one level by Mosca's rule: shelf life 10 + migration 3 = 13 years, more than the 9 years to 2035.
+- **Fingerprint**: `5438f449f59cb6cd` (to suppress it, add `fp:5438f449f59cb6cd` to .pqcignore)
 
 ### [CRITICAL] nginx ssl_ciphers includes RSA key-transport suites
 
@@ -88,6 +89,7 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 - **Why it matters**: Clients that pick these suites have no forward secrecy.
 - **Broken by**: quantum computer, factoring break
 - **Note**: Raised one level by Mosca's rule: shelf life 10 + migration 3 = 13 years, more than the 9 years to 2035.
+- **Fingerprint**: `777d72614988193a` (to suppress it, add `fp:777d72614988193a` to .pqcignore)
 
 ### [HIGH] nginx is built with OpenSSL older than 3.5, so it cannot offer ML-KEM
 
@@ -96,6 +98,7 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 - **Why it matters**: Connections to this server use classical key exchange only, whatever the client offers.
 - **Broken by**: quantum computer
 - **Note**: Raised one level by Mosca's rule: shelf life 10 + migration 3 = 13 years, more than the 9 years to 2035.
+- **Fingerprint**: `8304b60f95b6380f` (to suppress it, add `fp:8304b60f95b6380f` to .pqcignore)
 
 ### [MEDIUM] Code generates RSA keys
 
@@ -103,6 +106,7 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 - **Evidence**: 1 line(s), first at line 5: return rsa.generate_private_key(public_exponent=65537, key_size=2048)
 - **Why it matters**: New RSA keys extend your dependency on RSA.
 - **Broken by**: quantum computer, factoring break
+- **Fingerprint**: `7f27fd6513537fd6` (to suppress it, add `fp:7f27fd6513537fd6` to .pqcignore)
 
 ### [MEDIUM] Code signs or verifies with RSA (for example RS256, PS256, RSA-SHA256)
 
@@ -110,6 +114,7 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 - **Evidence**: 1 line(s), first at line 6: return jwt.sign({ sub: user.id }, privateKey, { algorithm: 'RS256', expiresIn: '1h' });
 - **Why it matters**: Tokens or documents can be forged after a factoring or quantum break. If you only verify a third party's RSA tokens, add a second check that does not rely on that signature alone.
 - **Broken by**: quantum computer, factoring break
+- **Fingerprint**: `fd1dc9cf5d77dbfe` (to suppress it, add `fp:fd1dc9cf5d77dbfe` to .pqcignore)
 
 ### [LOW] Code signs or verifies with ECDSA or EdDSA
 
@@ -117,6 +122,7 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 - **Evidence**: 1 line(s), first at line 8: return ec.generate_private_key(ec.SECP256R1())
 - **Why it matters**: Safe against a factoring break; vulnerable to a quantum computer or discrete-log break.
 - **Broken by**: quantum computer, discrete-log break
+- **Fingerprint**: `bb7a4ce037fb3d73` (to suppress it, add `fp:bb7a4ce037fb3d73` to .pqcignore)
 
 ### [LOW] Code uses MD5 or SHA-1
 
@@ -124,6 +130,7 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 - **Evidence**: 1 line(s), first at line 14: return crypto.createHash('md5').update(parts.join('|')).digest('hex');
 - **Why it matters**: Broken for collision resistance. Fine for non-security checksums and HMAC-SHA1 in TOTP; review each use.
 - **Broken by**: already weak today
+- **Fingerprint**: `87706e66479e7c32` (to suppress it, add `fp:87706e66479e7c32` to .pqcignore)
 
 ## Inventory
 

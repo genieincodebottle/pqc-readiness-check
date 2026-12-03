@@ -1,7 +1,7 @@
 {
   "name": "pqc-readiness-check",
-  "version": "0.1.1",
-  "description": "Post-quantum cryptography readiness check: trace RSA and elliptic-curve use in TLS endpoints, code, nginx and AWS, rate the risk, and get a mitigation plan. Read-only. CLI and library.",
+  "version": "0.2.0",
+  "description": "Post-quantum cryptography readiness check: trace RSA and elliptic-curve use in TLS, SSH, DNSSEC, JWKS, code, dependencies, server and VPN configs, AWS, Azure, GCP and Kubernetes, rate the risk, and get a mitigation plan. Read-only. CLI and library.",
   "type": "module",
   "main": "./src/index.js",
   "types": "./src/index.d.ts",
@@ -26,13 +26,14 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test \"test/*.test.js\"",
+    "docs": "node scripts/rules-doc.js"
   },
   "engines": {
     "node": ">=22"
   },
   "sideEffects": false,
-  "keywords": ["post-quantum", "post-quantum-cryptography", "pqc", "ml-kem", "ml-dsa", "tls", "cryptography", "crypto-agility", "security", "audit", "aws", "nginx", "cli"],
+  "keywords": ["post-quantum", "post-quantum-cryptography", "pqc", "ml-kem", "ml-dsa", "tls", "cryptography", "crypto-agility", "security", "audit", "aws", "azure", "gcp", "kubernetes", "nginx", "ssh", "dnssec", "jwks", "vpn", "cli"],
   "author": "genieincodebottle",
   "license": "MIT",
   "homepage": "https://github.com/genieincodebottle/pqc-readiness-check#readme",

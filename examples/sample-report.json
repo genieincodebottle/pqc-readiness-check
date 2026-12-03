@@ -1,7 +1,7 @@
 {
   "tool": "pqc-readiness-check",
-  "version": "0.1.0",
-  "generatedAt": "2026-12-03T11:09:46.588Z",
+  "version": "0.2.0",
+  "generatedAt": "2026-12-03T13:26:05.197Z",
   "runtime": {
     "ok": true,
     "openssl": "3.5.9",
@@ -10,11 +10,22 @@
   "inputs": {
     "hosts": [],
     "code": [
-      "C:\\projects\\pqc-readiness-check\\examples\\sample-app"
+      "sample-app"
     ],
+    "ssh": [],
+    "jwks": [],
+    "dnssec": [],
+    "vpn": [],
     "exclude": [],
     "nginx": true,
-    "aws": null
+    "configFile": "sample.config.json",
+    "apache": false,
+    "haproxy": false,
+    "envoy": false,
+    "aws": null,
+    "k8s": null,
+    "azure": null,
+    "gcp": null
   },
   "mosca": {
     "shelfLifeYears": 10,
@@ -34,6 +45,7 @@
     },
     "worst": "critical"
   },
+  "baseline": null,
   "scenarios": {
     "quantum": {
       "description": "A large quantum computer (Shor) breaks RSA and elliptic curves",
@@ -195,6 +207,7 @@
     {
       "rule": "CODE_RSA_ENCRYPTION",
       "target": "sample-app/auth.js",
+      "file": "sample-app/auth.js",
       "source": "code",
       "evidence": "1 line(s), first at line 10: return crypto.publicEncrypt({ key: publicKey, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING }, dataKey);",
       "locations": [
@@ -214,6 +227,7 @@
       "notes": [
         "Raised one level by Mosca's rule: shelf life 10 + migration 3 = 13 years, more than the 9 years to 2035."
       ],
+      "fingerprint": "5438f449f59cb6cd",
       "mitigation": [
         [
           "next",
@@ -243,6 +257,7 @@
       "notes": [
         "Raised one level by Mosca's rule: shelf life 10 + migration 3 = 13 years, more than the 9 years to 2035."
       ],
+      "fingerprint": "777d72614988193a",
       "mitigation": [
         [
           "now",
@@ -271,6 +286,7 @@
       "notes": [
         "Raised one level by Mosca's rule: shelf life 10 + migration 3 = 13 years, more than the 9 years to 2035."
       ],
+      "fingerprint": "8304b60f95b6380f",
       "mitigation": [
         [
           "next",
@@ -288,6 +304,7 @@
     {
       "rule": "CODE_RSA_KEYGEN",
       "target": "sample-app/keys.py",
+      "file": "sample-app/keys.py",
       "source": "code",
       "evidence": "1 line(s), first at line 5: return rsa.generate_private_key(public_exponent=65537, key_size=2048)",
       "locations": [
@@ -305,6 +322,7 @@
       "impact": "New RSA keys extend your dependency on RSA.",
       "id": "CODE_RSA_KEYGEN",
       "notes": [],
+      "fingerprint": "7f27fd6513537fd6",
       "mitigation": [
         [
           "next",
@@ -318,6 +336,7 @@
     {
       "rule": "CODE_RSA_SIGNATURE",
       "target": "sample-app/auth.js",
+      "file": "sample-app/auth.js",
       "source": "code",
       "evidence": "1 line(s), first at line 6: return jwt.sign({ sub: user.id }, privateKey, { algorithm: 'RS256', expiresIn: '1h' });",
       "locations": [
@@ -335,6 +354,7 @@
       "impact": "Tokens or documents can be forged after a factoring or quantum break. If you only verify a third party's RSA tokens, add a second check that does not rely on that signature alone.",
       "id": "CODE_RSA_SIGNATURE",
       "notes": [],
+      "fingerprint": "fd1dc9cf5d77dbfe",
       "mitigation": [
         [
           "next",
@@ -348,6 +368,7 @@
     {
       "rule": "CODE_EC_SIGNATURE",
       "target": "sample-app/keys.py",
+      "file": "sample-app/keys.py",
       "source": "code",
       "evidence": "1 line(s), first at line 8: return ec.generate_private_key(ec.SECP256R1())",
       "locations": [
@@ -365,6 +386,7 @@
       "impact": "Safe against a factoring break; vulnerable to a quantum computer or discrete-log break.",
       "id": "CODE_EC_SIGNATURE",
       "notes": [],
+      "fingerprint": "bb7a4ce037fb3d73",
       "mitigation": [
         [
           "planned",
@@ -378,6 +400,7 @@
     {
       "rule": "CODE_WEAK_HASH",
       "target": "sample-app/auth.js",
+      "file": "sample-app/auth.js",
       "source": "code",
       "evidence": "1 line(s), first at line 14: return crypto.createHash('md5').update(parts.join('|')).digest('hex');",
       "locations": [
@@ -394,6 +417,7 @@
       "impact": "Broken for collision resistance. Fine for non-security checksums and HMAC-SHA1 in TOTP; review each use.",
       "id": "CODE_WEAK_HASH",
       "notes": [],
+      "fingerprint": "87706e66479e7c32",
       "mitigation": [
         [
           "next",
@@ -403,6 +427,7 @@
       "refs": []
     }
   ],
+  "suppressed": [],
   "inventory": [
     {
       "asset": "sample-app/auth.js",

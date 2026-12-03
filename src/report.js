@@ -2,7 +2,7 @@
 import { REFERENCES } from './rules.js';
 import { SCENARIOS } from './risk.js';
 
-export const VERSION = '0.1.1';
+export const VERSION = '0.2.0';
 
 const SEV_LABEL = { critical: 'CRITICAL', high: 'HIGH', medium: 'MEDIUM', low: 'LOW', info: 'INFO' };
 const PHASE_LABEL = { now: 'Now', next: 'Next', planned: 'Planned' };
@@ -14,13 +14,32 @@ const txt = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 const esc = (s) => txt(s).replace(/\|/g, '\\|');
 const code = (s) => '`' + String(s ?? '').replace(/`/g, "'").replace(/\r?\n/g, ' ') + '`';
 
-export function buildJson({ inputs, mosca, summary, scenarios, plan, findings, inventory, notes, runtime }) {
+export function buildJson({ inputs, mosca, summary, scenarios, plan, findings, suppressed = [], baseline = null, inventory, notes, runtime }) {
     return {
         tool: 'pqc-readiness-check', version: VERSION, generatedAt: new Date().toISOString(), runtime, inputs,
-        mosca, summary, scenarios, plan,
+        mosca, summary, baseline, scenarios, plan,
         findings: findings.map(({ mitigation, refs, ...f }) => ({ ...f, mitigation, refs })),
+        suppressed: suppressed.map(({ id, title, severity, source, target, file, locations, fingerprint, suppressedBy }) => ({ id, title, severity, source, target, file, locations, fingerprint, suppressedBy })),
         inventory, notes,
     };
+}
+
+/** Short Markdown for a CI job summary or a pull-request comment. */
+export function buildSummary(r, { maxItems = 10 } = {}) {
+    const c = r.summary.counts;
+    const L = [`### Post-quantum readiness: ${SEV_LABEL[r.summary.worst]}`, ''];
+    L.push('| Critical | High | Medium | Low | Info |', '|---|---|---|---|---|', `| ${c.critical} | ${c.high} | ${c.medium} | ${c.low} | ${c.info} |`, '');
+    if (r.baseline) L.push(`Compared with the baseline: **${r.baseline.new} new**, ${r.baseline.unchanged} unchanged, ${r.baseline.fixed} fixed.`, '');
+    if (r.suppressed?.length) L.push(`${r.suppressed.length} finding(s) suppressed by the ignore file.`, '');
+    const items = r.findings.filter((f) => f.severity !== 'info');
+    if (items.length) {
+        L.push('| Severity | Finding | Target |', '|---|---|---|');
+        for (const f of items.slice(0, maxItems)) L.push(`| ${SEV_LABEL[f.severity]}${f.baselineState === 'new' ? ' (new)' : ''} | ${esc(f.title)} | ${code(f.target)} |`);
+        if (items.length > maxItems) L.push('', `...and ${items.length - maxItems} more in the full report.`);
+        L.push('');
+    } else L.push('No findings to act on.', '');
+    L.push(`<sub>pqc-readiness-check ${r.version}</sub>`);
+    return L.join('\n');
 }
 
 export function buildMarkdown(r) {
@@ -31,16 +50,26 @@ export function buildMarkdown(r) {
     L.push('# Post-quantum readiness report', '');
     L.push(`Generated ${r.generatedAt} by pqc-readiness-check ${r.version} (Node ${r.runtime.node}, OpenSSL ${r.runtime.openssl}).`);
     const scanned = [];
-    if (r.inputs.hosts?.length) scanned.push(`${r.inputs.hosts.length} host(s)`);
-    if (r.inputs.code?.length) scanned.push(`code in ${r.inputs.code.map(txt).join(', ')}`);
-    if (r.inputs.nginx) scanned.push('nginx config');
-    if (r.inputs.aws) scanned.push(`AWS (${txt((r.inputs.aws.regions || [r.inputs.aws.region]).join(', '))}${r.inputs.aws.profile ? `, profile ${txt(r.inputs.aws.profile)}` : ''})`);
+    const i = r.inputs;
+    if (i.hosts?.length) scanned.push(`${i.hosts.length} TLS host(s)`);
+    if (i.ssh?.length) scanned.push(`${i.ssh.length} SSH server(s)`);
+    if (i.jwks?.length) scanned.push(`${i.jwks.length} JWKS endpoint(s)`);
+    if (i.dnssec?.length) scanned.push(`DNSSEC for ${i.dnssec.length} domain(s)`);
+    if (i.code?.length) scanned.push(`code in ${i.code.map(txt).join(', ')}`);
+    for (const k of ['nginx', 'apache', 'haproxy', 'envoy']) if (i[k]) scanned.push(`${k} config`);
+    if (i.vpn?.length) scanned.push(`VPN config in ${i.vpn.map(txt).join(', ')}`);
+    if (i.aws) scanned.push(`AWS (${txt((i.aws.regions || [i.aws.region]).join(', '))}${i.aws.profile ? `, profile ${txt(i.aws.profile)}` : ''})`);
+    if (i.k8s) scanned.push(`Kubernetes${i.k8s.context ? ` (context ${txt(i.k8s.context)})` : ''}`);
+    if (i.azure) scanned.push('Azure');
+    if (i.gcp) scanned.push(`GCP${i.gcp.project ? ` (project ${txt(i.gcp.project)})` : ''}`);
     L.push(`Scanned: ${scanned.join('; ') || 'nothing'}.`, '');
 
     L.push('## Summary', '');
     L.push(`Highest severity: **${SEV_LABEL[r.summary.worst]}**. ${real.length} finding(s) to act on, ${good.length} already in good shape.`, '');
     L.push('| Critical | High | Medium | Low | Info |', '|---|---|---|---|---|');
     L.push(`| ${r.summary.counts.critical} | ${r.summary.counts.high} | ${r.summary.counts.medium} | ${r.summary.counts.low} | ${r.summary.counts.info} |`, '');
+    if (r.baseline) L.push(`Compared with the baseline from ${txt(r.baseline.generatedAt || 'an earlier run')}: **${r.baseline.new} new**, ${r.baseline.unchanged} unchanged, ${r.baseline.fixed} fixed. New findings are marked (new).`, '');
+    if (r.suppressed?.length) L.push(`${r.suppressed.length} finding(s) suppressed by the ignore file are listed under Suppressed.`, '');
 
     L.push('## What breaks under each scenario', '');
     L.push('Recorded data exposed means traffic or data copied today could be read later (harvest now, decrypt later). Forgery or impersonation needs the break at the moment of attack.', '');
@@ -66,17 +95,25 @@ export function buildMarkdown(r) {
 
     L.push('## Findings', '');
     for (const f of real) {
-        L.push(`### [${SEV_LABEL[f.severity]}] ${f.title}`, '');
+        L.push(`### [${SEV_LABEL[f.severity]}] ${f.title}${f.baselineState === 'new' ? ' (new)' : ''}`, '');
         L.push(`- **Target**: ${code(f.target)}`);
         L.push(`- **Evidence**: ${txt(f.evidence)}`);
         L.push(`- **Why it matters**: ${f.impact}`);
         L.push(`- **Broken by**: ${f.breaks.map((b) => BREAKS_LABEL[b]).join(', ') || 'nothing known'}`);
         for (const n of f.notes) L.push(`- **Note**: ${n}`);
+        if (f.fingerprint) L.push(`- **Fingerprint**: ${code(f.fingerprint)} (to suppress it, add \`fp:${f.fingerprint}\` to .pqcignore)`);
         L.push('');
     }
     if (good.length) {
         L.push('### Already in good shape', '');
         for (const f of good) L.push(`- ${f.title}: ${code(f.target)}. ${txt(f.evidence)}`);
+        L.push('');
+    }
+
+    if (r.suppressed?.length) {
+        L.push('## Suppressed', '');
+        L.push('| Severity | Finding | Target | Reason | Until |', '|---|---|---|---|---|');
+        for (const f of r.suppressed) L.push(`| ${SEV_LABEL[f.severity]} | ${esc(f.title)} | ${code(f.target).replace(/\|/g, '\\|')} | ${esc(f.suppressedBy?.reason || '-')} | ${esc(f.suppressedBy?.until || '-')} |`);
         L.push('');
     }
 

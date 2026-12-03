@@ -1,0 +1,41 @@
+name: Bug
+description: Something crashed, hung, or gave a wrong result.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Thanks for the report. Please remove host names, keys and anything private before posting. Security problems go to [private reporting](https://github.com/genieincodebottle/pqc-readiness-check/security/advisories/new), not here."
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `pqc-check --version`
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: runtime
+    attributes:
+      label: Node.js and OpenSSL
+      description: Output of `node -p "process.version + ' ' + process.versions.openssl"`
+      placeholder: "v24.11.0 3.5.4"
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command you ran
+      placeholder: "pqc-check hosts your-domain.com --html"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Console output or report excerpt
+      render: text

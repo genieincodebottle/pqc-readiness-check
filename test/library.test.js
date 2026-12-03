@@ -28,7 +28,7 @@ test('package.json exports point at files that exist', () => {
 test('runChecks validates its input before doing any work', async () => {
     await assert.rejects(lib.runChecks(), /Nothing to check/);
     await assert.rejects(lib.runChecks(null), /options object/);
-    await assert.rejects(lib.runChecks({ hosts: [42] }), /array of host names/);
+    await assert.rejects(lib.runChecks({ hosts: [42] }), /hosts must be an array/);
     await assert.rejects(lib.runChecks({ code: ['.'], mosca: { shelfLifeYears: -1 } }), /shelfLifeYears/);
     await assert.rejects(lib.runChecks({ code: ['.'], mosca: { horizonYear: 2035.5 } }), /horizonYear/);
     await assert.rejects(lib.runChecks({ code: ['.'], timeoutMs: 5 }), /timeoutMs/);
