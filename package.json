@@ -1,6 +1,6 @@
 {
   "name": "pqc-readiness-check",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Post-quantum cryptography readiness check: trace RSA and elliptic-curve use in TLS endpoints, code, nginx and AWS, rate the risk, and get a mitigation plan. Read-only. CLI and library.",
   "type": "module",
   "main": "./src/index.js",

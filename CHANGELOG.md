@@ -2,6 +2,12 @@
 
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/): while below 1.0, a minor version may change the library API or report format.
 
+## [0.1.1] - 2026-12-03
+
+### Changed
+
+- README: step-by-step install (check Node.js, choose `npx`, a global install or the source code), what each command needs before you run it, where reports are saved, and a troubleshooting table.
+
 ## [0.1.0] - 2026-12-03
 
 First release.
