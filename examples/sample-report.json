@@ -1,0 +1,441 @@
+{
+  "tool": "pqc-readiness-check",
+  "version": "0.1.0",
+  "generatedAt": "2026-12-03T10:53:06.982Z",
+  "runtime": {
+    "ok": true,
+    "openssl": "3.5.9",
+    "node": "22.23.4"
+  },
+  "inputs": {
+    "hosts": [],
+    "code": [
+      "examples/sample-app"
+    ],
+    "nginx": true,
+    "aws": null
+  },
+  "mosca": {
+    "shelfLifeYears": 10,
+    "migrationYears": 3,
+    "horizonYear": 2035,
+    "yearsToHorizon": 9,
+    "total": 13,
+    "atRisk": true
+  },
+  "summary": {
+    "counts": {
+      "info": 0,
+      "low": 2,
+      "medium": 2,
+      "high": 1,
+      "critical": 2
+    },
+    "worst": "critical"
+  },
+  "scenarios": {
+    "quantum": {
+      "description": "A large quantum computer (Shor) breaks RSA and elliptic curves",
+      "exposures": 6,
+      "recordedDataExposed": 3,
+      "forgeryOrImpersonation": 3,
+      "findings": [
+        "CODE_RSA_ENCRYPTION",
+        "NGINX_RSA_KX_CIPHERS",
+        "NGINX_OPENSSL_NO_MLKEM",
+        "CODE_RSA_KEYGEN",
+        "CODE_RSA_SIGNATURE",
+        "CODE_EC_SIGNATURE"
+      ]
+    },
+    "factoring": {
+      "description": "A practical classical factoring break (RSA only)",
+      "exposures": 4,
+      "recordedDataExposed": 2,
+      "forgeryOrImpersonation": 2,
+      "findings": [
+        "CODE_RSA_ENCRYPTION",
+        "NGINX_RSA_KX_CIPHERS",
+        "CODE_RSA_KEYGEN",
+        "CODE_RSA_SIGNATURE"
+      ]
+    },
+    "dlog": {
+      "description": "A practical classical discrete-logarithm break (elliptic curves only)",
+      "exposures": 1,
+      "recordedDataExposed": 0,
+      "forgeryOrImpersonation": 1,
+      "findings": [
+        "CODE_EC_SIGNATURE"
+      ]
+    },
+    "classical": {
+      "description": "Already weak today, no breakthrough needed",
+      "exposures": 1,
+      "recordedDataExposed": 0,
+      "forgeryOrImpersonation": 1,
+      "findings": [
+        "CODE_WEAK_HASH"
+      ]
+    }
+  },
+  "plan": [
+    {
+      "id": "NGINX_RSA_KX_CIPHERS",
+      "title": "nginx ssl_ciphers includes RSA key-transport suites",
+      "severity": "critical",
+      "effort": "low",
+      "targets": [
+        "nginx: server example.com www.example.com origin.example.com"
+      ],
+      "steps": [
+        [
+          "now",
+          "Keep only ECDHE suites for TLS 1.2 (TLS 1.3 suites are always forward secret)."
+        ]
+      ]
+    },
+    {
+      "id": "CODE_RSA_ENCRYPTION",
+      "title": "Code encrypts or wraps keys with RSA",
+      "severity": "critical",
+      "effort": "medium",
+      "targets": [
+        "sample-app/auth.js"
+      ],
+      "steps": [
+        [
+          "next",
+          "Use ML-KEM (or a hybrid KEM) for key establishment, and symmetric AES-256 for the data itself."
+        ]
+      ]
+    },
+    {
+      "id": "NGINX_OPENSSL_NO_MLKEM",
+      "title": "nginx is built with OpenSSL older than 3.5, so it cannot offer ML-KEM",
+      "severity": "high",
+      "effort": "high",
+      "targets": [
+        "nginx: OpenSSL 3.0.2"
+      ],
+      "steps": [
+        [
+          "next",
+          "Run nginx linked to OpenSSL 3.5 or later (for example a distribution release that ships it)."
+        ],
+        [
+          "next",
+          "If a CDN connects to this server, check what the CDN offers first: docs/ORIGIN_PROBE.md. Upgrading does not help if the CDN only offers classical groups."
+        ]
+      ]
+    },
+    {
+      "id": "CODE_RSA_KEYGEN",
+      "title": "Code generates RSA keys",
+      "severity": "medium",
+      "effort": "medium",
+      "targets": [
+        "sample-app/keys.py"
+      ],
+      "steps": [
+        [
+          "next",
+          "Generate ECDSA or Ed25519 keys now, and plan ML-DSA or ML-KEM keys. Keep the algorithm in configuration, not code."
+        ]
+      ]
+    },
+    {
+      "id": "CODE_RSA_SIGNATURE",
+      "title": "Code signs or verifies with RSA (for example RS256, PS256, RSA-SHA256)",
+      "severity": "medium",
+      "effort": "medium",
+      "targets": [
+        "sample-app/auth.js"
+      ],
+      "steps": [
+        [
+          "next",
+          "Sign with ES256 or EdDSA now, ML-DSA later. Record the algorithm and key id with every signature."
+        ]
+      ]
+    },
+    {
+      "id": "CODE_WEAK_HASH",
+      "title": "Code uses MD5 or SHA-1",
+      "severity": "low",
+      "effort": "low",
+      "targets": [
+        "sample-app/auth.js"
+      ],
+      "steps": [
+        [
+          "next",
+          "Use SHA-256 or SHA-384 for anything security-related."
+        ]
+      ]
+    },
+    {
+      "id": "CODE_EC_SIGNATURE",
+      "title": "Code signs or verifies with ECDSA or EdDSA",
+      "severity": "low",
+      "effort": "medium",
+      "targets": [
+        "sample-app/keys.py"
+      ],
+      "steps": [
+        [
+          "planned",
+          "Plan ML-DSA, and keep the algorithm name in configuration so it can change."
+        ]
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "rule": "CODE_RSA_ENCRYPTION",
+      "target": "sample-app/auth.js",
+      "source": "code",
+      "evidence": "1 line(s), first at line 10: return crypto.publicEncrypt({ key: publicKey, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING }, dataKey);",
+      "locations": [
+        10
+      ],
+      "title": "Code encrypts or wraps keys with RSA",
+      "category": "encryption",
+      "breaks": [
+        "quantum",
+        "factoring"
+      ],
+      "harvest": true,
+      "severity": "critical",
+      "effort": "medium",
+      "impact": "Data or keys encrypted this way can be decrypted later, including copies taken today.",
+      "id": "CODE_RSA_ENCRYPTION",
+      "notes": [
+        "Raised one level by Mosca's rule: shelf life 10 + migration 3 = 13 years, more than the 9 years to 2035."
+      ],
+      "mitigation": [
+        [
+          "next",
+          "Use ML-KEM (or a hybrid KEM) for key establishment, and symmetric AES-256 for the data itself."
+        ]
+      ],
+      "refs": [
+        "FIPS203"
+      ]
+    },
+    {
+      "rule": "NGINX_RSA_KX_CIPHERS",
+      "target": "nginx: server example.com www.example.com origin.example.com",
+      "source": "nginx",
+      "evidence": "ssl_ciphers \"HIGH:!aNULL:!MD5\" (nginx default) allows RSA key transport via HIGH. Confirm with: pqc-check hosts <host>",
+      "title": "nginx ssl_ciphers includes RSA key-transport suites",
+      "category": "key-exchange",
+      "breaks": [
+        "quantum",
+        "factoring"
+      ],
+      "harvest": true,
+      "severity": "critical",
+      "effort": "low",
+      "impact": "Clients that pick these suites have no forward secrecy.",
+      "id": "NGINX_RSA_KX_CIPHERS",
+      "notes": [
+        "Raised one level by Mosca's rule: shelf life 10 + migration 3 = 13 years, more than the 9 years to 2035."
+      ],
+      "mitigation": [
+        [
+          "now",
+          "Keep only ECDHE suites for TLS 1.2 (TLS 1.3 suites are always forward secret)."
+        ]
+      ],
+      "refs": [
+        "IR8547"
+      ]
+    },
+    {
+      "rule": "NGINX_OPENSSL_NO_MLKEM",
+      "target": "nginx: OpenSSL 3.0.2",
+      "source": "nginx",
+      "evidence": "nginx uses OpenSSL 3.0.2; ML-KEM needs 3.5 or later.",
+      "title": "nginx is built with OpenSSL older than 3.5, so it cannot offer ML-KEM",
+      "category": "key-exchange",
+      "breaks": [
+        "quantum"
+      ],
+      "harvest": true,
+      "severity": "high",
+      "effort": "high",
+      "impact": "Connections to this server use classical key exchange only, whatever the client offers.",
+      "id": "NGINX_OPENSSL_NO_MLKEM",
+      "notes": [
+        "Raised one level by Mosca's rule: shelf life 10 + migration 3 = 13 years, more than the 9 years to 2035."
+      ],
+      "mitigation": [
+        [
+          "next",
+          "Run nginx linked to OpenSSL 3.5 or later (for example a distribution release that ships it)."
+        ],
+        [
+          "next",
+          "If a CDN connects to this server, check what the CDN offers first: docs/ORIGIN_PROBE.md. Upgrading does not help if the CDN only offers classical groups."
+        ]
+      ],
+      "refs": [
+        "RFC10024"
+      ]
+    },
+    {
+      "rule": "CODE_RSA_KEYGEN",
+      "target": "sample-app/keys.py",
+      "source": "code",
+      "evidence": "1 line(s), first at line 5: return rsa.generate_private_key(public_exponent=65537, key_size=2048)",
+      "locations": [
+        5
+      ],
+      "title": "Code generates RSA keys",
+      "category": "agility",
+      "breaks": [
+        "quantum",
+        "factoring"
+      ],
+      "harvest": false,
+      "severity": "medium",
+      "effort": "medium",
+      "impact": "New RSA keys extend your dependency on RSA.",
+      "id": "CODE_RSA_KEYGEN",
+      "notes": [],
+      "mitigation": [
+        [
+          "next",
+          "Generate ECDSA or Ed25519 keys now, and plan ML-DSA or ML-KEM keys. Keep the algorithm in configuration, not code."
+        ]
+      ],
+      "refs": [
+        "IR8547"
+      ]
+    },
+    {
+      "rule": "CODE_RSA_SIGNATURE",
+      "target": "sample-app/auth.js",
+      "source": "code",
+      "evidence": "1 line(s), first at line 6: return jwt.sign({ sub: user.id }, privateKey, { algorithm: 'RS256', expiresIn: '1h' });",
+      "locations": [
+        6
+      ],
+      "title": "Code signs or verifies with RSA (for example RS256, PS256, RSA-SHA256)",
+      "category": "signature",
+      "breaks": [
+        "quantum",
+        "factoring"
+      ],
+      "harvest": false,
+      "severity": "medium",
+      "effort": "medium",
+      "impact": "Tokens or documents can be forged after a factoring or quantum break. If you only verify a third party's RSA tokens, add a second check that does not rely on that signature alone.",
+      "id": "CODE_RSA_SIGNATURE",
+      "notes": [],
+      "mitigation": [
+        [
+          "next",
+          "Sign with ES256 or EdDSA now, ML-DSA later. Record the algorithm and key id with every signature."
+        ]
+      ],
+      "refs": [
+        "FIPS204"
+      ]
+    },
+    {
+      "rule": "CODE_EC_SIGNATURE",
+      "target": "sample-app/keys.py",
+      "source": "code",
+      "evidence": "1 line(s), first at line 8: return ec.generate_private_key(ec.SECP256R1())",
+      "locations": [
+        8
+      ],
+      "title": "Code signs or verifies with ECDSA or EdDSA",
+      "category": "signature",
+      "breaks": [
+        "quantum",
+        "dlog"
+      ],
+      "harvest": false,
+      "severity": "low",
+      "effort": "medium",
+      "impact": "Safe against a factoring break; vulnerable to a quantum computer or discrete-log break.",
+      "id": "CODE_EC_SIGNATURE",
+      "notes": [],
+      "mitigation": [
+        [
+          "planned",
+          "Plan ML-DSA, and keep the algorithm name in configuration so it can change."
+        ]
+      ],
+      "refs": [
+        "FIPS204"
+      ]
+    },
+    {
+      "rule": "CODE_WEAK_HASH",
+      "target": "sample-app/auth.js",
+      "source": "code",
+      "evidence": "1 line(s), first at line 14: return crypto.createHash('md5').update(parts.join('|')).digest('hex');",
+      "locations": [
+        14
+      ],
+      "title": "Code uses MD5 or SHA-1",
+      "category": "hash",
+      "breaks": [
+        "classical"
+      ],
+      "harvest": false,
+      "severity": "low",
+      "effort": "low",
+      "impact": "Broken for collision resistance. Fine for non-security checksums and HMAC-SHA1 in TOTP; review each use.",
+      "id": "CODE_WEAK_HASH",
+      "notes": [],
+      "mitigation": [
+        [
+          "next",
+          "Use SHA-256 or SHA-384 for anything security-related."
+        ]
+      ],
+      "refs": []
+    }
+  ],
+  "inventory": [
+    {
+      "asset": "sample-app/auth.js",
+      "kind": "code",
+      "algorithms": [
+        "RSA signature",
+        "RSA encryption",
+        "MD5/SHA-1"
+      ]
+    },
+    {
+      "asset": "sample-app/keys.py",
+      "kind": "code",
+      "algorithms": [
+        "RSA keygen",
+        "ECDSA/EdDSA signature"
+      ]
+    },
+    {
+      "asset": "nginx: server example.com www.example.com origin.example.com",
+      "kind": "nginx-server",
+      "protocols": [
+        "TLSv1.2",
+        "TLSv1.3"
+      ],
+      "protocolsFrom": "server",
+      "ciphers": "HIGH:!aNULL:!MD5",
+      "ciphersFrom": "nginx default",
+      "ecdhCurve": "(OpenSSL default)"
+    }
+  ],
+  "notes": [
+    "Scanned 2 files; skipped 0 dependency/build folders and 0 files over 1.5 MB. Comment-only lines are ignored except for private keys.",
+    "Crypto-agility signal: algorithm names appear directly in 2 file(s). Moving them behind one crypto layer makes the next migration a configuration change.",
+    "nginx: the http-level ssl_protocols \"TLSv1 TLSv1.1 TLSv1.2 TLSv1.3\" allows TLS 1.0/1.1, but every TLS server block overrides it, so it applies to nothing today. Tidy it so a future server block cannot inherit it."
+  ]
+}

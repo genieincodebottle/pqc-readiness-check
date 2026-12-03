@@ -1,0 +1,16 @@
+{
+  "hosts": ["example.com", "api.example.com", "internal.example.com:8443"],
+  "code": ["./src", "./server"],
+  "nginx": {
+    "config": "./nginx-T.txt",
+    "nginxV": "./nginx-V.txt",
+    "openssl": null
+  },
+  "aws": {
+    "profile": "readonly",
+    "region": "us-east-1"
+  },
+  "shelfLifeYears": 7,
+  "migrationYears": 3,
+  "horizonYear": 2035
+}
