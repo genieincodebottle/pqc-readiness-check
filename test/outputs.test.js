@@ -100,7 +100,14 @@ test('SARIF: levels, security-severity, file locations, fingerprints, suppressio
         assert.equal(run.tool.driver.rules[r.ruleIndex].id, r.ruleId);
         assert.match(r.partialFingerprints['pqcFinding/v1'], /^[0-9a-f]{16}$/);
     }
-    assert.ok(!JSON.stringify(s).includes(tmpdir().replace(/\\/g, '/')), 'no absolute local paths beyond the file uri');
+    // Every location must be relative (code scanning maps it onto the repository) and never a
+    // full local path such as /home/user/... or C:\Users\...
+    for (const r of run.results) {
+        for (const loc of [...r.locations, ...(r.relatedLocations || [])]) {
+            const uri = loc.physicalLocation.artifactLocation.uri;
+            assert.ok(!/^(\/|[A-Za-z]:|file:)/.test(decodeURIComponent(uri)), `relative uri expected, got ${uri}`);
+        }
+    }
 });
 
 test('CBOM: detection of real-world algorithm names', () => {
