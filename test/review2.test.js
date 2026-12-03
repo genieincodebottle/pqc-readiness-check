@@ -11,7 +11,7 @@ import { sameAddress } from '../src/scan-dnssec.js';
 import { vpnKind, redactInlineBlocks, scanVpnText } from '../src/scan-vpn.js';
 import { scanApache } from '../src/scan-web.js';
 import { parseIgnore, applySuppressions, fingerprint } from '../src/suppress.js';
-import { friendlyError, redact, quoteForCmd, findOnPath } from '../src/cli-runner.js';
+import { friendlyError, redact, quoteForCmd, findOnPath, cmdInvocation } from '../src/cli-runner.js';
 import { scanManifest } from '../src/scan-deps.js';
 import { parseNginx } from '../src/scan-nginx.js';
 import { excludeMatcher, redactSnippet, scanCode } from '../src/scan-code.js';
@@ -167,6 +167,15 @@ test('Windows: binaries are found only in absolute PATH folders, and trailing ba
     assert.equal(findOnPath('az', { pathVar: '.;rel', pathExt: '.CMD', exists: () => true }), null, 'never the current or a relative folder');
     assert.equal(quoteForCmd('C:\\dir\\'), '"C:\\dir\\\\"');
     assert.equal(quoteForCmd('plain'), '"plain"');
+});
+
+test('Windows: cmd.exe runs with delayed expansion off, and ! is refused in arguments', () => {
+    const inv = cmdInvocation('C:\\Program Files\\Azure\\az.cmd', ['keyvault', 'list', '--name', 'rg (prod) & co'], { systemRoot: 'C:\\Windows' });
+    assert.equal(inv.file, 'C:\\Windows\\System32\\cmd.exe', 'the system cmd.exe, not %ComSpec%');
+    assert.deepEqual(inv.argv.slice(0, 4), ['/d', '/v:off', '/s', '/c']);
+    assert.equal(inv.argv[4], '""C:\\Program Files\\Azure\\az.cmd" "keyvault" "list" "--name" "rg (prod) & co""');
+    assert.equal(inv.opts.windowsVerbatimArguments, true);
+    for (const bad of ['!PATH!', 'a!b', '%PATH%', 'a"b', 'a\nb']) assert.throws(() => cmdInvocation('C:\\x\\az.cmd', [bad]), /refusing/, bad);
 });
 
 // ---------------------------------------------------------------- validation

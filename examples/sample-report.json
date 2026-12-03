@@ -1,7 +1,7 @@
 {
   "tool": "pqc-readiness-check",
-  "version": "0.2.2",
-  "generatedAt": "2026-12-03T15:29:52.530Z",
+  "version": "0.2.3",
+  "generatedAt": "2026-12-03T16:59:40.284Z",
   "runtime": {
     "ok": true,
     "openssl": "3.5.9",

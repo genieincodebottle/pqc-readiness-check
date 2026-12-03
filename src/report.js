@@ -2,7 +2,7 @@
 import { REFERENCES } from './rules.js';
 import { SCENARIOS } from './risk.js';
 
-export const VERSION = '0.2.2';
+export const VERSION = '0.2.3';
 
 const SEV_LABEL = { critical: 'CRITICAL', high: 'HIGH', medium: 'MEDIUM', low: 'LOW', info: 'INFO' };
 const PHASE_LABEL = { now: 'Now', next: 'Next', planned: 'Planned' };

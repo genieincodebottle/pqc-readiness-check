@@ -8,13 +8,14 @@ import { cutAtAny } from './text.js';
 const MAX_OUTPUT = 128 * 1024 * 1024;
 
 // On Windows, az and gcloud are .cmd scripts, which only run through cmd.exe. Each argument is
-// wrapped in double quotes; the only characters cmd.exe still interprets inside quotes are the
-// quote itself and %, so those (and control characters) are refused. Spaces, brackets and
-// non-ASCII resource names are fine.
-const CMD_UNSAFE = /["%\x00-\x1f\x7f]/;
+// wrapped in double quotes. Inside quotes cmd.exe still interprets the quote itself, % (variable
+// expansion) and, when delayed expansion is on, ! - so all three, and control characters, are
+// refused. cmd.exe is also started with /v:off, and the .cmd script cannot turn ! back into
+// syntax because ! never reaches it. Spaces, brackets, & | < > ^ and non-ASCII names are fine.
+const CMD_UNSAFE = /["%!\x00-\x1f\x7f]/;
 
 export function quoteForCmd(arg) {
-    if (CMD_UNSAFE.test(arg)) throw new Error(`refusing an argument with a quote, % or control character: ${JSON.stringify(arg)}`);
+    if (CMD_UNSAFE.test(arg)) throw new Error(`refusing an argument with a quote, %, ! or control character: ${JSON.stringify(arg)}`);
     // Backslashes right before the closing quote must be doubled, or the program reads \" as a
     // literal quote and merges this argument with the next one.
     const s = String(arg);
@@ -37,14 +38,27 @@ export function findOnPath(bin, { pathVar = process.env.PATH || '', pathExt = pr
     return null;
 }
 
+/**
+ * Pure: how cmd.exe runs a .cmd/.bat script with arguments. /d skips AutoRun commands from the
+ * registry, /v:off turns delayed (!var!) expansion off whatever the registry says, /s /c runs
+ * the quoted line. Every part is quoted and validated by quoteForCmd.
+ */
+export function cmdInvocation(scriptPath, args, { systemRoot = process.env.SystemRoot || 'C:\\Windows' } = {}) {
+    const line = [scriptPath, ...args].map(quoteForCmd).join(' ');
+    return {
+        file: win32.join(systemRoot, 'System32', 'cmd.exe'), // the system cmd.exe, not whatever %ComSpec% says
+        argv: ['/d', '/v:off', '/s', '/c', `"${line}"`],
+        opts: { windowsVerbatimArguments: true },
+    };
+}
+
 /** How to start `bin` with `args`: on Windows a resolved path, and .cmd/.bat scripts through cmd.exe. */
 function launchPlan(bin, args) {
     if (process.platform !== 'win32') return { file: bin, argv: args, opts: {} };
     const path = findOnPath(bin);
     if (!path) return null;
     if (!/\.(cmd|bat)$/i.test(path)) return { file: path, argv: args, opts: {} };
-    const line = [path, ...args].map(quoteForCmd).join(' ');
-    return { file: process.env.ComSpec || 'cmd.exe', argv: ['/d', '/s', '/c', `"${line}"`], opts: { windowsVerbatimArguments: true } };
+    return cmdInvocation(path, args);
 }
 
 /**

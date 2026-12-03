@@ -1,6 +1,6 @@
 # Post-quantum readiness report
 
-Generated 2026-12-03T15:29:52.530Z by pqc-readiness-check 0.2.2 (Node 22.23.4, OpenSSL 3.5.9).
+Generated 2026-12-03T16:59:40.284Z by pqc-readiness-check 0.2.3 (Node 22.23.4, OpenSSL 3.5.9).
 Scanned: code in sample-app; nginx config.
 
 ## Summary

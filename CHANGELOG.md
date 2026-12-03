@@ -2,6 +2,12 @@
 
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/): while below 1.0, a minor version may change the library API or report format.
 
+## [0.2.3] - 2026-12-03
+
+### Security
+
+- **Windows: harder command lines for `az` and `gcloud`.** These CLIs are `.cmd` scripts, which only run through `cmd.exe`. It is now started with `/v:off`, so delayed `!variable!` expansion is off even when a machine's registry turns it on, and arguments containing `!` are refused (as `"`, `%` and control characters already were). The system `cmd.exe` is used rather than whatever `%ComSpec%` points to. Found by CodeQL (`js/shell-command-constructed-from-input`).
+
 ## [0.2.2] - 2026-12-03
 
 Fixes from CodeQL code scanning and a second independent edge-case review.
