@@ -1,6 +1,9 @@
 // Runs a cloud CLI (kubectl, az, gcloud) and parses its JSON output. Each scanner wraps this with
 // an allow-list (checkArgs), so only the exact read-only commands it needs ever reach the CLI.
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { win32 } from 'node:path'; // findOnPath is Windows logic: always use Windows path rules
+import { cutAtAny } from './text.js';
 
 const MAX_OUTPUT = 128 * 1024 * 1024;
 
@@ -12,7 +15,36 @@ const CMD_UNSAFE = /["%\x00-\x1f\x7f]/;
 
 export function quoteForCmd(arg) {
     if (CMD_UNSAFE.test(arg)) throw new Error(`refusing an argument with a quote, % or control character: ${JSON.stringify(arg)}`);
-    return `"${arg}"`;
+    // Backslashes right before the closing quote must be doubled, or the program reads \" as a
+    // literal quote and merges this argument with the next one.
+    const s = String(arg);
+    let i = s.length;
+    while (i > 0 && s[i - 1] === '\\') i--;
+    return `"${s}${s.slice(i)}"`; // repeat the trailing backslashes once more
+}
+
+/**
+ * Windows: the full path of a command, searched in the PATH folders only. The current folder is
+ * never searched, so an "az.cmd" planted in a scanned checkout cannot run.
+ */
+export function findOnPath(bin, { pathVar = process.env.PATH || '', pathExt = process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD', exists = existsSync } = {}) {
+    const exts = pathExt.split(';').filter(Boolean).map((e) => e.toLowerCase());
+    for (const dir of pathVar.split(';')) {
+        const d = dir.trim().replace(/^"|"$/g, '');
+        if (!d || !win32.isAbsolute(d)) continue;
+        for (const ext of exts) { const p = win32.join(d, `${bin}${ext}`); if (exists(p)) return p; }
+    }
+    return null;
+}
+
+/** How to start `bin` with `args`: on Windows a resolved path, and .cmd/.bat scripts through cmd.exe. */
+function launchPlan(bin, args) {
+    if (process.platform !== 'win32') return { file: bin, argv: args, opts: {} };
+    const path = findOnPath(bin);
+    if (!path) return null;
+    if (!/\.(cmd|bat)$/i.test(path)) return { file: path, argv: args, opts: {} };
+    const line = [path, ...args].map(quoteForCmd).join(' ');
+    return { file: process.env.ComSpec || 'cmd.exe', argv: ['/d', '/s', '/c', `"${line}"`], opts: { windowsVerbatimArguments: true } };
 }
 
 /**
@@ -20,20 +52,36 @@ export function quoteForCmd(arg) {
  * include the signed-in account; reports get a short reason with email addresses removed.
  */
 export function friendlyError(stderr, code) {
-    const t = String(stderr ?? '');
-    if (/reason:\s*SERVICE_DISABLED/.test(t)) return `${(/serviceTitle:\s*(.+)/.exec(t)?.[1] || 'the API').trim()} is not enabled in this project`;
+    // Cap first: the redaction patterns below must only ever see short text.
+    const t = String(stderr ?? '').slice(0, 65536);
+    if (/reason:\s*SERVICE_DISABLED/.test(t)) {
+        const at = t.indexOf('serviceTitle:');
+        const title = at >= 0 ? cutAtAny(t.slice(at + 13, at + 213), '\r\n').trim() : '';
+        return `${title || 'the API'} is not enabled in this project`;
+    }
     const lines = t.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-    const line = lines.find((l) => /^ERROR:/.test(l)) || lines.pop() || `exit code ${code}`;
-    return line.replace(/^ERROR:\s*(\([^)]*\)\s*)?/, '').replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[account]').slice(0, 300);
+    const line = (lines.find((l) => l.startsWith('ERROR:')) || lines.pop() || `exit code ${code}`).slice(0, 2000);
+    return redact(line.replace(/^ERROR:\s*(\([^)]{0,200}\)\s*)?/, '')).slice(0, 300);
 }
 
-export function runCli(bin, args, { json = true, timeoutMs = 120000, windowsCmd = false, env = {} } = {}) {
-    const shell = windowsCmd && process.platform === 'win32';
-    let argv;
-    try { argv = shell ? args.map(quoteForCmd) : args; } catch (e) { return Promise.reject(e); }
+/** Remove what identifies the user or their machine: emails, local paths, GUIDs, AWS account ids. */
+export function redact(s) {
+    return String(s ?? '').slice(0, 4000)
+        .replace(/[\w.+-]{1,64}@[\w-]{1,63}(\.[\w-]{1,63}){1,8}/g, '[account]')
+        .replace(/\b[A-Za-z]:\\[^\s'"]*/g, '[path]')
+        .replace(/(^|[\s'"(=])\/(home|Users|root|var\/folders)\/[^\s'"]*/g, '$1[path]')
+        .replace(/\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g, '[id]')
+        .replace(/\b\d{12}\b/g, '[account-id]');
+}
+
+// `windowsCmd` is accepted for compatibility; scripts are now detected from the resolved path.
+export function runCli(bin, args, { json = true, timeoutMs = 120000, env = {} } = {}) {
+    let plan;
+    try { plan = launchPlan(bin, args); } catch (e) { return Promise.reject(e); }
+    if (!plan) return Promise.reject(new Error(`${bin} CLI not found on PATH`));
     return new Promise((resolve, reject) => {
         let child;
-        try { child = spawn(bin, argv, { shell, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } }); } catch (e) { return reject(new Error(`${bin}: ${e.message}`)); }
+        try { child = spawn(plan.file, plan.argv, { ...plan.opts, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } }); } catch (e) { return reject(new Error(`${bin}: ${e.message}`)); }
         const out = [], err = [];
         let size = 0, settled = false;
         const finish = (fn, v) => { if (settled) return; settled = true; clearTimeout(timer); fn(v); };

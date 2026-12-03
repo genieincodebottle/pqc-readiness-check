@@ -22,7 +22,8 @@ const ALGORITHMS = [
     { re: /(?:\bX25519\b(?!MLKEM)|curve25519-sha256)/i, name: 'X25519', primitive: 'key-agree', level: 0, oid: '1.3.101.110', family: 'ec' },
     { re: /(?:ecdsa-sha2-nistp|ECDSAP|ECDSA[ _-]|EC_SIGN_P|ECC_NIST_P|\bES|EC_secp|EC_prime|\bP-|secp|prime)(256|384|521)(?:v1|r1|SHA)?/i, name: (m) => `ECDSA-P${m[1]}`, primitive: 'signature', level: 0, curve: (m) => `secp${m[1]}r1`, oid: '1.2.840.10045.2.1', family: 'ec' },
     { re: /\b(?:EC|ECDSA|ECC)\b/, name: 'ECDSA', primitive: 'signature', level: 0, oid: '1.2.840.10045.2.1', family: 'ec' },
-    { re: /\b(?:ssh-dss|DSA)\b/, name: 'DSA', primitive: 'signature', level: 0, family: 'dlog' },
+    // Not the DSA inside ML-DSA or SLH-DSA (a "-" counts as a word boundary).
+    { re: /(?<![-\w])(?:ssh-dss|DSA)\b/, name: 'DSA', primitive: 'signature', level: 0, family: 'dlog' },
     { re: /\b(?:modp|ffdhe|diffie-hellman-group)(\d+)/i, name: (m) => `DH-${m[1]}`, primitive: 'key-agree', level: 0, family: 'dlog' },
     // Key size: the first standard RSA size in the same word or right after it ("RSA 2048",
     // "RSA_SIGN_PSS_2048_SHA256", "RSASHA256 2048-bit"); "rsa-sha2-512" is a hash size, not a key size.

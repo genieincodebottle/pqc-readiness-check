@@ -24,8 +24,9 @@ export function makeAz({ subscription } = {}) {
     };
 }
 
-// 20170401S is the "strict" variant but still allows TLS 1.1.
-const OLD_APPGW_POLICY = /^AppGwSslPolicy(20150501|20170401S?)$/;
+// Minimum TLS per Microsoft's predefined-policy table: 20150501 is 1.0, 20170401 is 1.1;
+// 20170401S, 20220101 and 20220101S are 1.2, so they are not flagged.
+const OLD_APPGW_POLICY = /^AppGwSslPolicy(20150501|20170401)$/;
 /** True for TLS 1.0 / 1.1 in any Azure spelling: TLS1_0, TLSv1_1, TLS10, 1.0, TLSv1, TLSv1.1. */
 export const oldTls = (v) => /^(ssl3|(tls)?v?1[01]?)$/.test(String(v || '').toLowerCase().replace(/[^a-z0-9]/g, ''));
 const anyOldTls = (list) => String(list || '').split(/[,\s]+/).some(oldTls);

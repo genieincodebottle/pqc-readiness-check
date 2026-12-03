@@ -3,6 +3,7 @@
 // is never copied into findings or the inventory.
 import { readFileSync, statSync, readdirSync } from 'node:fs';
 import { join, basename } from 'node:path';
+import { cutAt, keyValue } from './text.js';
 
 const PQ_IKE = /\b(ke[1-7]_)?(mlkem(512|768|1024)|kyber\d*|frodo\w*|hqc\w*|bike\w*)\b/i;
 // Matched against one dash-separated token of a proposal ("aes128-sha1_160-modp1024!").
@@ -11,9 +12,12 @@ const WEAK_IKE = /^(ke[1-7]_)?(modp(768|1024|1536)|3des|des|md5(_\d+)?|sha1(_\d+
 
 /** Guess the VPN config type from its text and file name. Returns 'strongswan' | 'wireguard' | 'openvpn' | null. */
 export function vpnKind(text, name = '') {
-    if (/^\s*\[Interface\]/m.test(text) && /^\s*PrivateKey\s*=/m.test(text)) return 'wireguard';
-    if (/\.ovpn$/i.test(name) || /^\s*(client|remote\s+\S+|dev\s+tun|dev\s+tap|tls-(client|server|crypt|auth|version-min|groups))\b/m.test(text)) return 'openvpn';
-    if (/^\s*(proposals|esp_proposals|ike|esp)\s*=/m.test(text) || /^\s*conn\s+\S+/m.test(text) || /\bconnections\s*\{/.test(text)) return 'strongswan';
+    // Line by line on trimmed lines: a multi-line /^\s*.../m search is quadratic on blank lines.
+    const lines = String(text ?? '').split('\n').map((l) => l.trim());
+    const any = (re) => lines.some((l) => re.test(l));
+    if (any(/^\[Interface\]/) && any(/^PrivateKey\s*=/)) return 'wireguard';
+    if (/\.ovpn$/i.test(name) || any(/^(client|remote\s+\S|dev\s+tun|dev\s+tap|tls-(client|server|crypt|auth|version-min|groups))\b/)) return 'openvpn';
+    if (any(/^(proposals|esp_proposals|ike|esp)\s*=/) || any(/^conn\s+\S/) || any(/^connections\s*\{/)) return 'strongswan';
     return null;
 }
 
@@ -21,9 +25,8 @@ function scanStrongswan(text, label) {
     const out = { findings: [], inventory: [], notes: [] };
     const props = [];
     text.split(/\r?\n/).forEach((raw, i) => {
-        const line = raw.replace(/#.*$/, '');
-        const m = /^\s*(proposals|esp_proposals|ike|esp)\s*=\s*(.+?)\s*$/.exec(line);
-        if (m) props.push({ key: m[1], value: m[2], line: i + 1 });
+        const kv = keyValue(cutAt(raw, '#'), /^\s*(proposals|esp_proposals|ike|esp)\s*=/);
+        if (kv && kv.value) props.push({ key: kv.m[1], value: kv.value, line: i + 1 });
     });
     const ikeProps = props.filter((p) => p.key === 'proposals' || p.key === 'ike');
     if (!ikeProps.length) out.findings.push({ rule: 'VPN_NO_PQ_KEX', target: label, source: 'config', evidence: 'No IKE proposals configured, so the strongSwan defaults apply, and they are classical.' });
@@ -44,7 +47,7 @@ function scanWireguard(text, label) {
     const peers = [];
     let cur = null;
     text.split(/\r?\n/).forEach((raw, i) => {
-        const line = raw.replace(/#.*$/, '').trim();
+        const line = cutAt(raw, '#').trim();
         if (/^\[Peer\]$/i.test(line)) { cur = { line: i + 1, psk: false, name: '' }; peers.push(cur); return; }
         if (/^\[/.test(line)) { cur = null; return; }
         if (!cur) return;
@@ -65,14 +68,47 @@ function scanWireguard(text, label) {
     return out;
 }
 
+/**
+ * Replace inline OpenVPN key blocks (<key>...</key>, <tls-crypt>...) with "<tag>-inline", keeping
+ * the same number of lines so later line numbers stay right. An unclosed block hides everything
+ * after it: key material must never reach a report. Linear time on any input.
+ */
+export function redactInlineBlocks(text) {
+    const lower = text.toLowerCase();
+    const open = /<(key|tls-crypt-v2|tls-crypt|tls-auth|secret|cert|ca|pkcs12)>/gi;
+    let out = '', pos = 0, m;
+    // A tag on a comment line ("# <cert>", "; <key>") does not open a block, so a commented-out
+    // tag cannot hide the rest of the file. Anything else is treated as a block: when in doubt,
+    // hide. The comment state is tracked in one forward pass to stay linear.
+    let scan = 0, first = '';
+    while ((m = open.exec(text))) {
+        for (; scan < m.index; scan++) {
+            if (text[scan] === '\n') first = '';
+            else if (!first && !/\s/.test(text[scan])) first = text[scan];
+        }
+        if (first === '#' || first === ';') continue;
+        const tag = m[1].toLowerCase();
+        const end = lower.indexOf(`</${tag}>`, open.lastIndex);
+        const stop = end < 0 ? text.length : end + tag.length + 3;
+        const newlines = (text.slice(m.index, stop).match(/\n/g) || []).length;
+        out += `${text.slice(pos, m.index)}${tag}-inline${'\n'.repeat(newlines)}`;
+        pos = stop;
+        if (end < 0) break;
+        open.lastIndex = stop;
+        scan = stop; first = ''; // after a block, start fresh
+    }
+    return out + text.slice(pos);
+}
+
 function scanOpenvpn(text, label) {
     const out = { findings: [], inventory: [], notes: [] };
-    const body = text.replace(/<(key|tls-crypt|tls-crypt-v2|tls-auth|secret|cert|ca|pkcs12)>[\s\S]*?<\/\1>/gi, (m, tag) => `${tag}-inline\n`);
+    const body = redactInlineBlocks(text);
     const opts = {};
     body.split(/\r?\n/).forEach((raw, i) => {
-        const line = raw.replace(/^\s*[#;].*$/, '').trim();
-        const m = /^([a-z][a-z0-9-]*)\s*(.*)$/i.exec(line);
-        if (m) opts[m[1].toLowerCase()] = { value: m[2].trim(), line: i + 1 };
+        const line = raw.trim();
+        if (!line || line[0] === '#' || line[0] === ';') return;
+        const m = /^[a-z][a-z0-9-]*/i.exec(line);
+        if (m) opts[m[0].toLowerCase()] = { value: line.slice(m[0].length).trim(), line: i + 1 };
     });
     const at = (k) => `${label}:${opts[k].line}`;
     const wrapped = opts['tls-crypt'] || opts['tls-crypt-v2'] || opts['tls-crypt-inline'] || opts['tls-crypt-v2-inline'];
@@ -104,6 +140,7 @@ export function scanVpnText(text, name = 'vpn-config') {
 }
 
 const VPN_FILE = /\.(conf|ovpn|swanctl|secrets)$/i;
+const MAX_CONFIG_BYTES = 5 * 1024 * 1024;
 
 /** Scan VPN config files or folders (folders: *.conf and *.ovpn, one level deep). */
 export function scanVpn(paths) {
@@ -113,7 +150,10 @@ export function scanVpn(paths) {
         try { files = statSync(p).isDirectory() ? readdirSync(p).filter((f) => VPN_FILE.test(f) && !/\.secrets$/i.test(f)).map((f) => join(p, f)) : [p]; } catch (e) { out.notes.push(`${p}: cannot read (${e.code || e.message}).`); continue; }
         for (const f of files) {
             let text;
-            try { text = readFileSync(f, 'utf8'); } catch (e) { out.notes.push(`${f}: cannot read (${e.code || e.message}).`); continue; }
+            try {
+                if (statSync(f).size > MAX_CONFIG_BYTES) { out.notes.push(`${basename(f)}: larger than 5 MB, so not a VPN config; skipped.`); continue; }
+                text = readFileSync(f, 'utf8');
+            } catch (e) { out.notes.push(`${f}: cannot read (${e.code || e.message}).`); continue; }
             const r = scanVpnText(text, basename(f));
             out.findings.push(...r.findings); out.inventory.push(...r.inventory); out.notes.push(...r.notes);
         }

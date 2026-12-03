@@ -42,6 +42,9 @@ inputs:
   args:
     description: "Extra command-line options, for example: --exclude test/** --shelf-life 10"
     default: ""
+  category:
+    description: "Code scanning category. Default: pqc-readiness-check/<command>, so a code step and a hosts step in one job keep separate alerts."
+    default: ""
   node-version:
     description: "Node.js version to run with (22 or later, built with OpenSSL 3.5 or later)."
     default: "24"
@@ -92,8 +95,11 @@ runs:
         CLI: ${{ github.action_path }}/bin/pqc-check.js
       run: |
         set -u
-        # Never report a previous run's results if this run fails.
-        rm -f -- "$IN_OUTPUT.md" "$IN_OUTPUT.json" "$IN_OUTPUT.html" "$IN_OUTPUT.sarif" "$IN_OUTPUT.cdx.json"
+        # Never report a previous run's results if this run fails. A file that is also an input
+        # (baseline: pqc-report.json, for example) is kept; the CLI then explains the clash.
+        for f in "$IN_OUTPUT.md" "$IN_OUTPUT.json" "$IN_OUTPUT.html" "$IN_OUTPUT.sarif" "$IN_OUTPUT.cdx.json"; do
+          if [ "$f" != "$IN_BASELINE" ] && [ "$f" != "$IN_IGNORE" ] && [ "$f" != "$IN_CONFIG" ]; then rm -f -- "$f"; fi
+        done
         args=("$IN_COMMAND")
         if [ "$IN_COMMAND" = "all" ]; then
           [ -n "$IN_CONFIG" ] || { echo "::error::command all needs the config input"; exit 1; }
@@ -133,7 +139,7 @@ runs:
       uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       with:
         sarif_file: ${{ steps.scan.outputs.sarif }}
-        category: pqc-readiness-check
+        category: ${{ inputs.category != '' && inputs.category || format('pqc-readiness-check/{0}', inputs.command) }}
 
     - name: Upload reports
       if: ${{ always() && inputs.upload-artifact == 'true' && steps.scan.outputs.report != '' }}

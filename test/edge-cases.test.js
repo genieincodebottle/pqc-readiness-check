@@ -192,13 +192,13 @@ test('mapLimit: one failing item does not stop the others', async () => {
     assert.deepEqual(errors, [[2, 'nope']]);
 });
 
-test('Azure: AppGwSslPolicy20170401S is flagged, and one unreadable key does not hide the next vault', async () => {
+test('Azure: App Gateway policies follow Microsoft minimum TLS table, and one unreadable key does not hide the next vault', async () => {
     const calls = [];
     const az = async (args) => {
         const key = args.filter((a) => !a.startsWith('-')).join(' ');
         calls.push(key);
         if (key === 'account show') return { id: 'x' };
-        if (key === 'network application-gateway list') return [{ name: 'g', sslPolicy: { policyName: 'AppGwSslPolicy20170401S' } }];
+        if (key === 'network application-gateway list') return ['20150501', '20170401', '20170401S', '20220101', '20220101S'].map((p) => ({ name: `g${p}`, sslPolicy: { policyName: `AppGwSslPolicy${p}` } }));
         if (key === 'keyvault list') return [{ name: 'v1' }, { name: 'v2' }];
         if (key.startsWith('keyvault key list')) return [{ name: 'a' }, { name: 'b' }];
         if (key.startsWith('keyvault key show v1 a')) throw new Error('Forbidden');
@@ -206,7 +206,8 @@ test('Azure: AppGwSslPolicy20170401S is flagged, and one unreadable key does not
         return [];
     };
     const r = await scanAzure({ az });
-    assert.ok(r.findings.some((f) => f.rule === 'AZURE_TLS_OLD' && /20170401S/.test(f.evidence)));
+    // 20150501 (TLS 1.0) and 20170401 (TLS 1.1) are old; 20170401S and both 2022 policies are TLS 1.2.
+    assert.deepEqual(r.findings.filter((f) => f.rule === 'AZURE_TLS_OLD').map((f) => f.target).sort(), ['application-gateway g20150501', 'application-gateway g20170401']);
     assert.ok(calls.includes('keyvault key show v2 b'), 'vault v2 was still checked');
     assert.ok(r.notes.some((n) => /v1: 1 key\(s\) could not be read \(Forbidden\)/.test(n)));
 });

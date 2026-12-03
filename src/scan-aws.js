@@ -104,7 +104,11 @@ export async function scanAws({ profile, region = 'us-east-1', regions, aws = ma
             for (const c of res.CertificateSummaryList || []) {
                 const target = `acm ${reg} ${c.DomainName}`;
                 out.inventory.push({ asset: target, kind: 'acm-certificate', keyAlgorithm: c.KeyAlgorithm || 'unknown', inUse: c.InUse ?? null });
-                if (/^RSA/i.test(c.KeyAlgorithm || '') && c.InUse !== false) add('AWS_ACM_RSA', target, `Key algorithm ${c.KeyAlgorithm}${c.InUse ? ', in use' : ''}.`);
+                if (/^RSA/i.test(c.KeyAlgorithm || '') && c.InUse !== false) {
+                    add('AWS_ACM_RSA', target, `Key algorithm ${c.KeyAlgorithm}${c.InUse ? ', in use' : ''}.`);
+                    // Two certificates for one domain must not share a fingerprint; the ARN survives renewal.
+                    if (c.CertificateArn) out.findings[out.findings.length - 1].fpKey = String(c.CertificateArn).split('/').pop();
+                }
             }
         });
     }

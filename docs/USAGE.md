@@ -106,7 +106,9 @@ CODE_WEAK_HASH  src/vendor/*                                      # third-party 
 fp:55b0815aa6220c89                                               # one exact finding, by fingerprint
 ```
 
-A typo in a rule id stops the run with the line number. After its `until=` date an entry stops applying, and entries that match nothing are listed in the report.
+A typo in a rule id stops the run with the line number. After its `until=` date an entry stops applying, and entries that match nothing are listed in the report. Code findings are named by their path from the folder you run in (`src/vendor/md5.js`), so the same entry works on a laptop and in CI.
+
+**In CI, protect the file.** `.pqcignore` is read from the code under review, so a pull request could add entries that hide its own findings. Make changes to it need review, for example with a `CODEOWNERS` line such as `/.pqcignore @your-security-team`, and check the report's **Suppressed** section in reviews.
 
 ## Compare with an earlier run: --baseline
 

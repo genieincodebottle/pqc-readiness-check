@@ -6,6 +6,8 @@
 
 // Exact package names per ecosystem, written in normalised form (see norm). Kept small and
 // specific to avoid noise: a general-purpose library that merely CAN do PQC is not listed.
+import { cutAt, stripHashComment, keyValue } from './text.js';
+
 const CLASSICAL = {
     npm: ['node-rsa', 'jsrsasign', 'node-forge', 'elliptic', 'secp256k1', 'tweetnacl', 'keypair', 'ursa', 'eccrypto'],
     pypi: ['rsa', 'ecdsa', 'pycryptodome', 'pycryptodomex', 'pycrypto', 'm2crypto', 'pynacl', 'starkbank-ecdsa'],
@@ -115,6 +117,23 @@ function scanDocker(text) {
 const specName = (spec) => (/^\s*["']?([A-Za-z0-9][A-Za-z0-9_.-]*)/.exec(spec) || [])[1] || null;
 const quoted = (s) => [...String(s).matchAll(/["']([^"']+)["']/g)].map((x) => x[1]);
 
+/** Text with quoted strings removed, to find brackets that are syntax rather than data. */
+const unquoted = (s) => String(s).replace(/"[^"]*"|'[^']*'/g, '');
+
+/** XML with comments blanked out, keeping every newline so line numbers stay right. Linear. */
+function stripXmlComments(text) {
+    let out = '', pos = 0;
+    for (;;) {
+        const start = text.indexOf('<!--', pos);
+        if (start < 0) return out + text.slice(pos);
+        const end = text.indexOf('-->', start + 4);
+        const stop = end < 0 ? text.length : end + 3;
+        out += text.slice(pos, start) + text.slice(start, stop).replace(/[^\n]/g, '');
+        pos = stop;
+        if (end < 0) return out;
+    }
+}
+
 /** Collect "name -> first line" for the dependencies a manifest declares. */
 function declared(text, m) {
     const found = new Map();
@@ -126,21 +145,26 @@ function declared(text, m) {
         try { j = JSON.parse(text); } catch { return found; }
         for (const k of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'require', 'require-dev']) {
             const deps = j && typeof j[k] === 'object' && j[k] !== null ? j[k] : {};
-            for (const n of Object.keys(deps)) put(n, lines.findIndex((l) => l.includes(`"${n}"`)) + 1 || 1);
+            // Line numbers are looked up later, only for the few packages that match (0 = not yet).
+            for (const n of Object.keys(deps)) put(n, 0);
         }
     } else if (m.kind === 'requirements') {
         lines.forEach((l, i) => { if (!/^\s*(#|-)/.test(l)) put(specName(l), i + 1); });
     } else if (m.kind === 'gemfile') {
         lines.forEach((l, i) => { const x = /^\s*gem\s+['"]([^'"]+)['"]/.exec(l); if (x) put(x[1], i + 1); });
     } else if (m.kind === 'xml-artifact') {
-        lines.forEach((l, i) => { const x = /<artifactId>\s*([^<\s]+)\s*<\/artifactId>/.exec(l); if (x) put(x[1], i + 1); });
+        // Commented-out dependencies (<!-- ... -->) are not dependencies.
+        stripXmlComments(text).split(/\r?\n/).forEach((l, i) => { const x = /<artifactId>\s*([^<\s]+)\s*<\/artifactId>/.exec(l); if (x) put(x[1], i + 1); });
     } else if (m.kind === 'gradle') {
         // implementation 'group:artifact:version' or ("group:artifact:version")
-        lines.forEach((l, i) => { for (const q of quoted(l)) { const p = q.split(':'); if (p.length >= 2) put(p[1], i + 1); } });
+        lines.forEach((l, i) => {
+            if (/^\s*(\/\/|\/\*|\*)/.test(l)) return; // commented out
+            for (const q of quoted(l)) { const p = q.split(':'); if (p.length >= 2) put(p[1], i + 1); }
+        });
     } else if (m.kind === 'go-mod') {
         let inRequire = false;
         lines.forEach((l, i) => {
-            const t = l.replace(/\/\/.*$/, '').trim();
+            const t = cutAt(l, '//').trim();
             if (/^require\s*\($/.test(t)) { inRequire = true; return; }
             if (inRequire && t === ')') { inRequire = false; return; }
             const x = inRequire ? /^(\S+)\s+v\S+/.exec(t) : /^require\s+(\S+)\s+v\S+/.exec(t);
@@ -151,7 +175,7 @@ function declared(text, m) {
         // [dependencies.NAME] (table form): the header names the crate.
         let section = '';
         lines.forEach((l, i) => {
-            const t = l.replace(/#.*$/, '').trim();
+            const t = cutAt(l, '#').trim();
             const h = /^\[(.+)\]$/.exec(t);
             if (h) {
                 section = h[1].trim();
@@ -164,7 +188,7 @@ function declared(text, m) {
     } else if (m.kind === 'pipfile') {
         let section = '';
         lines.forEach((l, i) => {
-            const t = l.replace(/#.*$/, '').trim();
+            const t = cutAt(l, '#').trim();
             const h = /^\[(.+)\]$/.exec(t);
             if (h) { section = h[1]; return; }
             if (/^(packages|dev-packages)$/.test(section)) { const x = /^["']?([A-Za-z0-9_.-]+)["']?\s*=/.exec(t); if (x) put(x[1], i + 1); }
@@ -181,15 +205,16 @@ function declared(text, m) {
         // name = [...], Poetry [tool.poetry.*dependencies] name = "...". Arrays may span lines.
         let section = '', arrayOpen = false;
         lines.forEach((l, i) => {
-            const t = l.replace(/(^|\s)#.*$/, '').trim();
-            if (arrayOpen) { for (const q of quoted(t)) put(specName(q), i + 1); if (t.includes(']')) arrayOpen = false; return; }
+            const t = stripHashComment(l).trim();
+            // The array ends at a "]" outside quotes; "requests[security]>=2" has brackets inside quotes.
+            if (arrayOpen) { for (const q of quoted(t)) put(specName(q), i + 1); if (unquoted(t).includes(']')) arrayOpen = false; return; }
             const h = /^\[(.+)\]$/.exec(t);
             if (h) { section = h[1].trim(); return; }
-            const kv = /^["']?([A-Za-z0-9_.-]+)["']?\s*=\s*(.*)$/.exec(t);
+            const kv = keyValue(t, /^["']?([A-Za-z0-9_.-]+)["']?\s*=/);
             if (!kv) return;
-            const [, key, value] = kv;
+            const key = kv.m[1], value = kv.value;
             const depArray = (section === 'project' && key === 'dependencies') || /^(project\.optional-dependencies|dependency-groups|tool\.pdm\.dev-dependencies)$/.test(section);
-            if (depArray && value.startsWith('[')) { for (const q of quoted(value)) put(specName(q), i + 1); arrayOpen = !value.includes(']'); return; }
+            if (depArray && value.startsWith('[')) { for (const q of quoted(value)) put(specName(q), i + 1); arrayOpen = !unquoted(value).includes(']'); return; }
             if (/^tool\.poetry\.(.+\.)?(dev-)?dependencies$/.test(section) && key.toLowerCase() !== 'python') put(key, i + 1);
         });
     }
@@ -204,12 +229,14 @@ export function scanManifest(name, rawText) {
     if (m.kind === 'docker') return scanDocker(text);
     const found = declared(text, m);
     const hits = [];
-    // Go modules match by path prefix (github.com/x/y matches github.com/x/y/v2).
-    const has = (pkg) => [...found.keys()].find((k) => k === pkg || (m.eco === 'go' && k.startsWith(`${pkg}/`)));
+    // Go modules match by path prefix (github.com/x/y matches github.com/x/y/v2); others by exact name.
+    const has = (pkg) => (found.has(pkg) ? pkg : m.eco === 'go' ? [...found.keys()].find((k) => k.startsWith(`${pkg}/`)) : undefined);
+    // JSON manifests record line 0; find the real line only for packages that matched.
+    const lineOf = (k) => found.get(k) || (text.split(/\r?\n/).findIndex((l) => l.toLowerCase().includes(`"${k}"`)) + 1) || 1;
     for (const [list, rule, label] of [[CLASSICAL, 'DEP_CLASSICAL_CRYPTO_LIB', 'classical crypto library'], [PQC, 'DEP_PQC_LIB', 'post-quantum library']]) {
         for (const pkg of list[m.eco] || []) {
             const k = has(norm(m.eco, pkg));
-            if (k) hits.push({ rule, label, line: found.get(k) || 1, snippet: `${m.eco} package ${k}` });
+            if (k) hits.push({ rule, label, line: lineOf(k), snippet: `${m.eco} package ${k}` });
         }
     }
     if (m.eco === 'go') {

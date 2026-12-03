@@ -18,9 +18,11 @@ COPY src ./src
 
 # Host checks need OpenSSL 3.5 or later to offer ML-KEM. Fail the build, not the user's scan.
 RUN node -e "const [a,b]=process.versions.openssl.split('.').map(Number); if (a<3||(a===3&&b<5)) { console.error('OpenSSL '+process.versions.openssl+' is older than 3.5'); process.exit(1) }" \
- && node /app/bin/pqc-check.js --version
+ && node /app/bin/pqc-check.js --version \
+ && mkdir -p /scan && chown node:node /scan
 
 # No dependencies to install. Run as the unprivileged "node" user; mount your files at /scan.
+# /scan is owned by that user, so a run without a mounted folder can still write its report.
 USER node
 WORKDIR /scan
 ENTRYPOINT ["node", "/app/bin/pqc-check.js"]

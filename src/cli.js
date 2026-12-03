@@ -100,6 +100,7 @@ export function parseArgs(argv) {
 const list = (v) => (v ? String(v).split(',').map((s) => s.trim()).filter(Boolean) : []);
 function number(v, name, fallback) {
     if (v === undefined) return fallback;
+    if (String(v).trim() === '') throw new Error(`--${name} needs a number.`);
     const n = Number(v);
     if (!Number.isFinite(n)) throw new Error(`--${name} must be a number (got "${v}").`);
     return n;
@@ -167,7 +168,9 @@ export async function main(argv = process.argv.slice(2)) {
         for (const k of ['apache', 'haproxy', 'envoy']) { const s = section(k); if (s) run[k] = { configPath: s.config && resolve(base, s.config), opensslVersion: opts.openssl || s.openssl }; }
         run.vpn = strList('vpn').map((p) => resolve(base, p));
         const aws = section('aws'), k8s = section('k8s'), azure = section('azure'), gcp = section('gcp');
-        if (aws) run.aws = { profile: opts.profile || aws.profile, regions: list(opts.regions).length ? list(opts.regions) : aws.regions || [opts.region || aws.region || 'us-east-1'] };
+        // "regions" may be a list or one comma-separated string, like --regions.
+        const cfgRegions = typeof aws?.regions === 'string' ? list(aws.regions) : aws?.regions;
+        if (aws) run.aws = { profile: opts.profile || aws.profile, regions: list(opts.regions).length ? list(opts.regions) : cfgRegions || [opts.region || aws.region || 'us-east-1'] };
         if (k8s) run.k8s = { context: opts.context || k8s.context };
         if (azure) run.azure = { subscription: opts.subscription || azure.subscription };
         if (gcp) run.gcp = { project: opts.project || gcp.project };
@@ -194,8 +197,15 @@ export async function main(argv = process.argv.slice(2)) {
     // Refuse before scanning if a report would overwrite an input (for example --out live with --config live.json).
     const base = resolve(opts.out || 'pqc-report');
     const outputs = ['.md', '.json', '.html', '.sarif', '.cdx.json'].map((e) => `${base}${e}`.toLowerCase());
-    for (const [flag, p] of [['--config', opts.config], ['--baseline', opts.baseline], ['--ignore-file', ignorePath], ['--nginx-v', opts['nginx-v']], ['--summary', opts.summary]]) {
-        if (p && outputs.includes(resolve(p).toLowerCase())) throw new Error(`--out ${opts.out || 'pqc-report'} would overwrite the ${flag} file ${p}. Choose another --out.`);
+    const inputs = [
+        ['--config', opts.config], ['--baseline', opts.baseline], ['--ignore-file', ignorePath], ['--nginx-v', opts['nginx-v']], ['--summary', opts.summary],
+        ...(['nginx', 'apache', 'haproxy', 'envoy', 'vpn'].includes(cmd) ? rest.map((p) => ['input', p]) : []),
+        ['nginx config', run.nginx?.configPath], ['nginx -V', run.nginx?.nginxVPath],
+        ...['apache', 'haproxy', 'envoy'].map((k) => [`${k} config`, run[k]?.configPath]),
+        ...(run.vpn || []).map((p) => ['vpn config', p]),
+    ];
+    for (const [what, p] of inputs) {
+        if (p && outputs.includes(resolve(p).toLowerCase())) throw new Error(`--out ${opts.out || 'pqc-report'} would overwrite the ${what} file ${p}. Choose another --out.`);
     }
 
     const log = (s) => { if (!opts.json) process.stderr.write(`${s}\n`); };

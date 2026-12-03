@@ -179,7 +179,7 @@ export function classifySsh(target: string, probe: any): { findings: RawFinding[
 export function scanSsh(targets: string[], options?: { timeoutMs?: number }): Promise<ScanResult>;
 
 export interface Jwk { kty?: string; kid?: string; alg?: string; use?: string; n?: string; crv?: string; [key: string]: unknown }
-export function describeJwk(key: Jwk): { family: 'RSA' | 'EC' | 'PQ' | 'symmetric' | 'unknown'; detail: string; bits?: number };
+export function describeJwk(key: Jwk): { family: 'RSA' | 'EC' | 'PQ' | 'symmetric' | 'unknown'; detail: string; bits?: number | null };
 export function classifyJwks(target: string, keys: Jwk[]): { findings: RawFinding[]; inventory: Record<string, unknown>; notes: string[] };
 export function fetchJwks(target: string, options?: { timeoutMs?: number }): Promise<{ jwksUri: string; keys: Jwk[] }>;
 export function scanJwks(targets: string[], options?: { timeoutMs?: number }): Promise<ScanResult>;
@@ -221,7 +221,7 @@ export function mitigationPlan(findings: Finding[]): PlanItem[];
 export function overall(findings: Finding[]): { counts: Record<Severity, number>; worst: Severity };
 
 export const VERSION: string;
-export function buildJson(parts: Omit<Report, 'tool' | 'version' | 'generatedAt'>): Report;
+export function buildJson(parts: Omit<Report, 'tool' | 'version' | 'generatedAt' | 'suppressed' | 'baseline'> & { suppressed?: SuppressedFinding[]; baseline?: BaselineSummary | null }): Report;
 export function buildMarkdown(report: Report): string;
 /** Short Markdown for a CI job summary or pull-request comment. */
 export function buildSummary(report: Report, options?: { maxItems?: number }): string;

@@ -5,6 +5,8 @@ import dgram from 'node:dgram';
 import net from 'node:net';
 import dns from 'node:dns';
 import { randomInt } from 'node:crypto';
+import { cutAtAny } from './text.js';
+import { canonicalIp } from './ip.js';
 
 export const DNSSEC_ALGORITHMS = {
     1: 'RSAMD5', 3: 'DSA', 5: 'RSASHA1', 6: 'DSA-NSEC3-SHA1', 7: 'RSASHA1-NSEC3-SHA1', 8: 'RSASHA256', 10: 'RSASHA512',
@@ -15,7 +17,7 @@ const RSA_SHA1 = new Set([1, 5, 7]);
 const EC = new Set([13, 14, 15, 16]);
 
 export function normaliseDomain(input) {
-    let s = String(input ?? '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/:?#].*$/, '').replace(/\.$/, '');
+    let s = cutAtAny(String(input ?? '').trim().toLowerCase().replace(/^[a-z]+:\/\//, ''), '/:?#').replace(/\.$/, '');
     if (!s || s.length > 253 || !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(s)) throw new Error(`Bad domain: ${input}`);
     return s;
 }
@@ -90,8 +92,8 @@ export function parseResolver(input) {
 const matches = (buf, id) => buf.length >= 12 && buf.readUInt16BE(0) === id && (buf.readUInt16BE(2) & 0x8000) !== 0;
 // Link-local IPv6 replies carry a zone ("fe80::1%15"), and IPv4 can arrive IPv6-mapped.
 export const sameAddress = (a, b) => {
-    const n = (x) => String(x).toLowerCase().replace(/%.*$/, '').replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/, '$1');
-    return n(a) === n(b);
+    const x = canonicalIp(a), y = canonicalIp(b);
+    return x !== null && x === y;
 };
 
 function udpQuery({ host, port }, packet, id, timeoutMs) {

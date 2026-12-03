@@ -2,6 +2,41 @@
 
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/): while below 1.0, a minor version may change the library API or report format.
 
+## [0.2.2] - 2026-12-03
+
+Fixes from CodeQL code scanning and a second independent edge-case review.
+
+### Changed
+
+- **Code findings are named by their path from the folder you run in** (`src/auth.js`), not `<folder name>/<path>`. Fingerprints, `.pqcignore` patterns and baselines now match between a laptop and CI. Reports made with 0.2.1 or earlier list code findings under the old names, so one run after upgrading may show them as new.
+- `env/` folders are skipped only when they are Python virtual environments; skipped folder names are listed in the report. UTF-16 files are read instead of being skipped as binary.
+
+### Security
+
+- **SSRF guard:** IPv4 addresses hidden inside IPv6 (`[::ffff:7f00:1]`, NAT64, 6to4), more reserved ranges, and host names that resolve to internal addresses are now refused when following a JWKS link from a discovery document.
+- **More slow-input fixes:** VPN file type detection, the Apache parser, `.pqcignore` and `--exclude` globs (now a linear matcher), cloud CLI error parsing, large `package.json` files and nginx include expansion (now capped) no longer slow down on crafted input.
+- **Markdown reports** escape Markdown syntax in scanned text, so a certificate field cannot become a link or image, and cap long values.
+- **Snippets** hide passwords on command lines and in URLs (`ssh-keygen -N`, `curl -u user:pass`, `password=`, `user:pass@host`).
+- **Cloud CLI errors** in reports no longer contain local paths, GUIDs or AWS account ids; the Kubernetes context name is masked too.
+- **Windows:** `az`, `gcloud` and `kubectl` are found only in PATH folders, never in the current folder, so a planted script in a scanned checkout cannot run.
+- `.pqcignore` refuses `* *` (hide everything) and impossible dates; the usage guide explains how to protect the file in CI.
+
+- **Crafted input could make a scan very slow.** Several regular expressions (comment stripping, "key = value" parsing, version strings, SSH key-exchange names, OpenVPN key blocks) took quadratic time on crafted text: a 100 KB line took about 20 seconds, and a 1 MB line would take far longer. A hostile config file or server banner could stall a scan. They are now linear-time string operations; a test feeds each one the crafted input and checks it stays fast.
+- **Markdown report tables** now escape backslashes before pipes, so a target name cannot break a table row. The CI summary table did not escape pipes at all.
+- The release workflow no longer downloads `npm@latest`; it checks that Node 24's bundled npm supports trusted publishing.
+
+### Fixed
+
+- OpenVPN findings after an inline `<key>` or `<ca>` block pointed at the wrong line numbers, and a commented-out `# <cert>` hid the rest of the file.
+- Azure: `AppGwSslPolicy20170401S` was wrongly flagged; its minimum is TLS 1.2 (Microsoft's policy table).
+- The `--out` overwrite guard now covers every input file, including positional config files.
+- GitHub Action: a baseline named like the report (`pqc-report.json`) was deleted before the run; each command now uses its own code-scanning category (new `category` input).
+- Docker: a run without a mounted folder could not write its report.
+- pyproject lists ended early at a dependency with extras (`requests[security]`); commented-out pom.xml and Gradle dependencies were counted; ML-DSA keys also appeared as classical DSA in the CBOM.
+- SARIF: code files outside the repository are reported at the anchor file, since code scanning rejects `../` paths.
+- Two certificates for the same name now have separate fingerprints.
+- Clearer errors for a malformed baseline, `aws.regions` given as a string, an empty `--shelf-life=` and string values where a list is expected. Large `--json` output is no longer cut short on Windows.
+
 ## [0.2.1] - 2026-12-03
 
 Found by running the GCP and Azure scanners against real accounts.

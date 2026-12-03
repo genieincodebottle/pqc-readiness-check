@@ -2,13 +2,17 @@
 // SSH_MSG_KEXINIT, the unencrypted message that lists every key-exchange and host-key algorithm the
 // server supports (RFC 4253, section 7.1). It then closes the connection. No login is attempted.
 import net from 'node:net';
+import { cutAt } from './text.js';
 
 const PQ_KEX = /^(mlkem768x25519-sha256|mlkem768nistp256-sha256|mlkem1024nistp384-sha384|sntrup761x25519-sha512(@openssh\.com)?)$/;
-const WEAK_KEX = /^(diffie-hellman-group1-sha1|diffie-hellman-group14-sha1|diffie-hellman-group-exchange-sha1|gss-.*-sha1-.*)$/;
+const WEAK_KEX_NAMES = new Set(['diffie-hellman-group1-sha1', 'diffie-hellman-group14-sha1', 'diffie-hellman-group-exchange-sha1']);
+// Names come from the server, so no backtracking regex: GSS-API SHA-1 methods look like gss-group14-sha1-<oid>.
+const isWeakKex = (k) => WEAK_KEX_NAMES.has(k) || (k.startsWith('gss-') && k.includes('-sha1-'));
 const MAX_PACKET = 256 * 1024;
 
 export function parseSshTarget(input) {
-    const s = String(input ?? '').trim().replace(/^ssh:\/\//i, '').replace(/^[^@/]+@/, '').replace(/\/.*$/, '');
+    let s = cutAt(String(input ?? '').trim().replace(/^ssh:\/\//i, ''), '/');
+    s = s.slice(s.lastIndexOf('@') + 1); // drop user@ (and any user:password@)
     if (!s) throw new Error('Empty SSH host');
     let host = s, port = 22;
     const b = /^\[([^\]]+)\](?::(\d+))?$/.exec(s);
@@ -78,7 +82,7 @@ export function classifySsh(target, r) {
     if (!r.ok) return { findings, inventory: { asset: target, kind: 'ssh-server', reachable: false, error: r.error }, notes: [`${target}: not tested (${r.error}).`] };
     const { kex, hostKeys } = r.kexinit;
     const pq = kex.filter((k) => PQ_KEX.test(k));
-    const weak = kex.filter((k) => WEAK_KEX.test(k));
+    const weak = kex.filter(isWeakKex);
     if (pq.length) add('SSH_PQ_KEX_OK', `Offers ${pq.join(', ')}.`);
     else add('SSH_NO_PQ_KEX', `Key exchange offered: ${kex.filter((k) => !k.startsWith('ext-info') && !k.startsWith('kex-strict')).join(', ')}.`);
     if (weak.length) add('SSH_WEAK_KEX', `Offers ${weak.join(', ')}.`);

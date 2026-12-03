@@ -20,8 +20,12 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - name: Use an npm that supports trusted publishing
-        run: npm install -g npm@latest
+      # Node 24 bundles an npm that supports trusted publishing (11.5.1 or later). Check it instead
+      # of installing npm@latest, which would be an unpinned download in the release job.
+      - name: npm must support trusted publishing
+        run: |
+          node -e "const [a,b,c]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('npm '+process.argv[1]+' is older than 11.5.1'); process.exit(1) }" "$(npm -v)"
+          npm -v
       - name: Tag must match package.json version
         run: |
           VERSION=$(node -p "require('./package.json').version")

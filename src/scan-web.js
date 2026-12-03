@@ -2,6 +2,8 @@
 // legacy TLS versions, RSA key-transport cipher suites, and key-exchange groups pinned without
 // X25519MLKEM768. Input is configuration text; nothing is executed.
 
+import { stripHashComment } from './text.js';
+
 const LEGACY = new Set(['SSLv3', 'TLSv1', 'TLSv1.1', 'TLSv1.0']);
 
 /** Cipher strings (OpenSSL syntax) that allow RSA key transport. Shared with nginx logic. */
@@ -18,7 +20,8 @@ const groupsPinned = (list) => Boolean(list) && !/X25519MLKEM768/i.test(list) &&
 
 /** "3.0.13", "OpenSSL 3.5.0 8 Apr 2025", "openssl-3.2.1" -> "3.0.13" / "3.5.0" / "3.2.1"; nonsense -> null. */
 export function parseOpensslVersion(v) {
-    const m = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(v ?? ''));
+    // Version strings are short; the cap keeps the search linear on hostile input.
+    const m = /(\d{1,4})\.(\d{1,4})(?:\.(\d{1,4}))?/.exec(String(v ?? '').slice(0, 200));
     return m ? m[0] : null;
 }
 
@@ -56,14 +59,18 @@ export function scanApache({ configText, opensslVersion = null, label = 'apache'
     // A trailing backslash continues a directive on the next line.
     const joined = configText.replace(/^﻿/, '').replace(/\\\r?\n\s*/g, ' ');
     for (const raw of joined.split(/\r?\n/)) {
-        const line = raw.replace(/^\s*#.*$/, '').trim();
-        if (!line) continue;
-        const open = /^<VirtualHost\s+([^>]+)>/i.exec(line);
-        if (open) { vh = { addr: open[1].trim(), names: [], d: {} }; vhosts.push(vh); continue; }
-        if (/^<\/VirtualHost>/i.test(line)) { vh = null; continue; }
-        const m = /^(\w+)\s+(.*)$/.exec(line);
-        if (!m) continue;
-        const key = m[1].toLowerCase(), value = m[2].trim();
+        const line = raw.trim();
+        if (!line || line[0] === '#') continue;
+        // Plain string handling, no backtracking regex: config text may be hostile.
+        if (/^<virtualhost\s/i.test(line)) {
+            const close = line.indexOf('>');
+            vh = { addr: (close > 0 ? line.slice(12, close) : line.slice(12)).trim(), names: [], d: {} };
+            vhosts.push(vh); continue;
+        }
+        if (/^<\/virtualhost>/i.test(line)) { vh = null; continue; }
+        const word = /^\w+/.exec(line);
+        if (!word || !/\s/.test(line[word[0].length] || '')) continue;
+        const key = word[0].toLowerCase(), value = line.slice(word[0].length).trim();
         const target = vh ? vh.d : global;
         if (key === 'servername' && vh) vh.names.push(value);
         else if (key === 'sslopensslconfcmd' && /^(Groups|Curves)\s/i.test(value)) target.groups = value.replace(/^\S+\s+/, '');
@@ -98,13 +105,13 @@ export function scanHaproxy({ configText, opensslVersion = null, label = 'haprox
     const binds = [];
     let section = null, name = '';
     for (const raw of configText.split(/\r?\n/)) {
-        const line = raw.replace(/(^|\s)#.*$/, '').trim();
+        const line = stripHashComment(raw).trim();
         if (!line) continue;
         const sec = /^(global|defaults|frontend|backend|listen)\b\s*(\S*)/i.exec(line);
         if (sec) { section = sec[1].toLowerCase(); name = sec[2] || section; continue; }
         if (section === 'global') {
-            const m = /^(ssl-default-bind-(options|ciphers|curves))\s+(.*)$/i.exec(line);
-            if (m) global[m[2].toLowerCase()] = m[3].trim();
+            const m = /^ssl-default-bind-(options|ciphers|curves)\s/i.exec(line);
+            if (m) global[m[1].toLowerCase()] = line.slice(m[0].length).trim();
         } else if ((section === 'frontend' || section === 'listen') && /^bind\s/i.test(line) && /\sssl(\s|$)/i.test(line)) {
             binds.push({ where: `${section} ${name}`, line });
         }
@@ -139,13 +146,13 @@ export function scanEnvoy({ configText, label = 'envoy' } = {}) {
     try { json = JSON.parse(text); } catch { json = undefined; }
     if (json && typeof json === 'object') return scanEnvoyJson(json, label, out);
     // YAML: drop comments (a "#" at the start or after whitespace) before reading keys.
-    const lines = text.split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, ''));
+    const lines = text.split(/\r?\n/).map(stripHashComment);
     let tlsContexts = 0;
     const listAfter = (i) => {
         // Values of a YAML list (- item) or JSON array starting at line i.
         const items = [];
-        const inline = /\[(.*)\]/.exec(lines[i]);
-        if (inline) return inline[1].split(',').map((s) => s.replace(/["'\s]/g, '')).filter(Boolean);
+        const open = lines[i].indexOf('['), close = lines[i].lastIndexOf(']');
+        if (open >= 0 && close > open) return lines[i].slice(open + 1, close).split(',').map((s) => s.replace(/["'\s]/g, '')).filter(Boolean);
         for (let j = i + 1; j < lines.length; j++) {
             const m = /^\s*-\s*["']?([^"'#\s]+)["']?/.exec(lines[j]) || /^\s*["']([^"']+)["'],?\s*$/.exec(lines[j]);
             if (m) items.push(m[1]); else if (lines[j].trim() && !/^\s*\[/.test(lines[j])) break;

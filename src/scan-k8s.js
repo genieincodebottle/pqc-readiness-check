@@ -2,7 +2,7 @@
 // "kubectl config current-context"). It never reads Secrets, so private keys stay in the cluster.
 // Checks cert-manager Certificates, the ingress-nginx controller ConfigMap, and lists TLS hosts
 // on Ingress objects so you can probe them with the hosts check.
-import { runCli, sectionRunner, checkArgs } from './cli-runner.js';
+import { runCli, sectionRunner, checkArgs, redact } from './cli-runner.js';
 import { rsaKxSuites } from './scan-web.js';
 
 // Exactly these reads, nothing else. Secrets are not on the list, in any spelling.
@@ -31,7 +31,7 @@ export async function scanK8s({ context, kubectl = makeKubectl({ context }) } = 
 
     try {
         const ctx = await kubectl(['config', 'current-context']);
-        out.notes.push(`Kubernetes context ${ctx || '(default)'}. Read-only "kubectl get" calls only; Secrets are never read. Experimental check.`);
+        out.notes.push(`Kubernetes context ${redact(ctx) || '(default)'}. Read-only "kubectl get" calls only; Secrets are never read. Experimental check.`);
     } catch (e) {
         out.notes.push(`Kubernetes: not scanned (${e.message}). Check kubectl and your kubeconfig.`);
         return out;
@@ -40,7 +40,8 @@ export async function scanK8s({ context, kubectl = makeKubectl({ context }) } = 
     await section('cert-manager Certificates', async () => {
         let res;
         try { res = await kubectl(['get', 'certificates.cert-manager.io', '--all-namespaces']); } catch (e) {
-            if (/doesn't have a resource type|resource type .* not found|the server could not find/i.test(e.message)) { out.notes.push('Kubernetes: cert-manager is not installed; no Certificate objects to check.'); return; }
+            const msg = String(e.message).toLowerCase();
+            if (msg.includes("doesn't have a resource type") || (msg.includes('resource type') && msg.includes('not found')) || msg.includes('the server could not find')) { out.notes.push('Kubernetes: cert-manager is not installed; no Certificate objects to check.'); return; }
             throw e;
         }
         for (const c of res?.items || []) {

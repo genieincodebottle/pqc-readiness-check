@@ -6,6 +6,7 @@
 
 const NGINX_DEFAULT_CIPHERS = 'HIGH:!aNULL:!MD5';
 const MAX_INCLUDE_DEPTH = 12;
+import { globMatch } from './text.js';
 
 function versionAtLeast(v, major, minor) {
     const [a, b] = String(v).split('.').map((n) => parseInt(n, 10));
@@ -61,27 +62,45 @@ export function tokenize(text) {
     return out;
 }
 
-function globToRegExp(glob) {
-    return new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')}$`);
+// nginx include globs: * and ? stay within one path segment. Linear matcher, no regex from input.
+const includeMatcher = (glob) => (path) => globMatch(glob, path, { slashStops: true });
+
+// A crafted dump where every file includes many others would otherwise expand without practical
+// limit. Every step (statement or include) costs one unit of a shared budget.
+const MAX_EXPANSION_STEPS = 100_000;
+
+/** Shared state for one dump: tokens and include matches are computed once, then reused. */
+function expansionContext(files, prefix, notes) {
+    const tokens = new Map(), matches = new Map();
+    return {
+        notes, left: MAX_EXPANSION_STEPS, warned: false,
+        tokens: (f) => { if (!tokens.has(f.path)) tokens.set(f.path, tokenize(f.content)); return tokens.get(f.path); },
+        matches: (arg) => {
+            const pat = arg.startsWith('/') ? arg : `${prefix}${arg}`;
+            if (!matches.has(pat)) { const m = includeMatcher(pat); matches.set(pat, files.filter((f) => m(f.path))); }
+            return matches.get(pat);
+        },
+        hasFiles: files.length > 1,
+    };
 }
 
-/** Statements of a file with every resolvable include inlined in place. */
-function expand(file, files, prefix, notes, depth = 0, seen = new Set()) {
-    if (depth > MAX_INCLUDE_DEPTH || seen.has(file.path)) return [];
+/** Append the statements of a file to `out`, with every resolvable include inlined in place. */
+function expand(file, ctx, out, depth = 0, seen = new Set()) {
+    if (depth > MAX_INCLUDE_DEPTH || seen.has(file.path)) return;
     const nextSeen = new Set(seen).add(file.path);
-    const out = [];
-    for (const st of tokenize(file.content)) {
+    for (const st of ctx.tokens(file)) {
+        if (ctx.left-- <= 0) {
+            if (!ctx.warned) { ctx.warned = true; ctx.notes.push(`include expansion stopped after ${MAX_EXPANSION_STEPS} steps; the rest of the dump was not checked.`); }
+            return;
+        }
         if (st.t === 'dir' && st.name === 'include' && st.args[0]) {
-            const pat = st.args[0].startsWith('/') ? st.args[0] : `${prefix}${st.args[0]}`;
-            const re = globToRegExp(pat);
-            const matches = files.filter((f) => re.test(f.path));
-            if (!matches.length && files.length > 1 && !/\*/.test(pat)) notes.push(`include ${st.args[0]} not found in the dump; its settings were not checked.`);
-            for (const m of matches) out.push(...expand(m, files, prefix, notes, depth + 1, nextSeen));
+            const found = ctx.matches(st.args[0]);
+            if (!found.length && ctx.hasFiles && !st.args[0].includes('*')) ctx.notes.push(`include ${st.args[0]} not found in the dump; its settings were not checked.`);
+            for (const m of found) expand(m, ctx, out, depth + 1, nextSeen);
             continue;
         }
         out.push(st);
     }
-    return out;
 }
 
 /** Parse config text (a full `nginx -T` dump or one file) into http/stream settings and servers. */
@@ -89,18 +108,20 @@ export function parseNginx(text) {
     const files = splitDump(text);
     const notes = [];
     const main = files[0];
-    const prefix = main && /^\/.+\//.test(main.path) ? main.path.replace(/[^/]+$/, '') : '/etc/nginx/';
+    // The folder of the main file ("/etc/nginx/nginx.conf" -> "/etc/nginx/"), found without a regex.
+    const slash = main ? main.path.lastIndexOf('/') : -1;
+    const prefix = main && main.path.startsWith('/') && slash > 0 ? main.path.slice(0, slash + 1) : '/etc/nginx/';
     // A full dump starts at the main file; files only reached by include are inlined there.
+    const x = expansionContext(files, prefix, notes);
     const included = new Set();
-    for (const f of files) for (const st of tokenize(f.content)) {
+    for (const f of files) for (const st of x.tokens(f)) {
         if (st.t === 'dir' && st.name === 'include' && st.args[0]) {
-            const pat = st.args[0].startsWith('/') ? st.args[0] : `${prefix}${st.args[0]}`;
-            const re = globToRegExp(pat);
-            for (const g of files) if (g !== f && re.test(g.path)) included.add(g.path);
+            for (const g of x.matches(st.args[0])) if (g !== f) included.add(g.path);
         }
     }
     const roots = files.filter((f) => !included.has(f.path));
-    const stmts = roots.flatMap((f) => [{ t: 'file' }, ...expand(f, files, prefix, notes)]);
+    const stmts = [];
+    for (const f of roots) { stmts.push({ t: 'file' }); expand(f, x, stmts); }
 
     const ctx = { http: {}, stream: {} };
     const servers = [];

@@ -2,24 +2,31 @@
 // (OpenID Connect, OAuth, any JWT issuer) and reports the key types. Public data only.
 // Input: a JWKS URL, or an issuer URL (its /.well-known/openid-configuration is followed).
 import net from 'node:net';
+import dns from 'node:dns';
+import { isInternalIp } from './ip.js';
 
 const MAX_BYTES = 1_000_000;
 const MAX_REDIRECTS = 5;
 
-/** True for loopback, private, link-local and unique-local IP literals (and "localhost"). */
+/** True for "localhost" names and for internal IP literals in any spelling (see ip.js). */
 export function isInternalHost(hostname) {
     const h = String(hostname).replace(/^\[|\]$/g, '').toLowerCase();
     if (h === 'localhost' || h.endsWith('.localhost')) return true;
-    if (net.isIPv4(h)) {
-        const [a, b] = h.split('.').map(Number);
-        return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
-    }
-    if (net.isIPv6(h)) {
-        const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(h);
-        if (mapped) return isInternalHost(mapped[1]);
-        return h === '::1' || h === '::' || /^f[cd]/.test(h) || /^fe[89ab]/.test(h);
-    }
-    return false;
+    return net.isIP(h) ? isInternalIp(h) : false;
+}
+
+/**
+ * Refuse a host from a remote document when it is, or resolves to, an internal address
+ * (catches names like 127.0.0.1.nip.io). Every address it resolves to is checked.
+ */
+async function assertPublicHost(hostname) {
+    if (isInternalHost(hostname)) throw new Error(`refusing internal address ${hostname}`);
+    const h = String(hostname).replace(/^\[|\]$/g, '');
+    if (net.isIP(h)) return;
+    let addrs;
+    try { addrs = await dns.promises.lookup(h, { all: true, verbatim: true }); } catch (e) { throw new Error(`cannot resolve ${h} (${e.code || e.message})`); }
+    const bad = addrs.find((a) => isInternalIp(a.address));
+    if (bad) throw new Error(`refusing ${h}: it resolves to an internal address`);
 }
 
 /**
@@ -32,7 +39,7 @@ async function getJson(start, timeoutMs, { fromRemote = false } = {}) {
     let url = new URL(start);
     for (let hop = 0; ; hop++) {
         if (url.protocol !== 'https:') throw new Error(`refusing non-https URL ${url.origin}`);
-        if ((fromRemote || hop > 0) && isInternalHost(url.hostname)) throw new Error(`refusing internal address ${url.hostname}`);
+        if (fromRemote || hop > 0) await assertPublicHost(url.hostname);
         const res = await fetch(url, { signal, headers: { accept: 'application/json' }, redirect: 'manual' });
         if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
             if (hop >= MAX_REDIRECTS) throw new Error('too many redirects');

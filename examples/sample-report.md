@@ -1,6 +1,6 @@
 # Post-quantum readiness report
 
-Generated 2026-12-03T14:16:47.175Z by pqc-readiness-check 0.2.1 (Node 22.23.4, OpenSSL 3.5.9).
+Generated 2026-12-03T15:29:52.530Z by pqc-readiness-check 0.2.2 (Node 22.23.4, OpenSSL 3.5.9).
 Scanned: code in sample-app; nginx config.
 
 ## Summary
@@ -76,7 +76,7 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 ### [CRITICAL] Code encrypts or wraps keys with RSA
 
 - **Target**: `sample-app/auth.js`
-- **Evidence**: 1 line(s), first at line 10: return crypto.publicEncrypt({ key: publicKey, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING }, dataKey);
+- **Evidence**: 1 line(s), first at line 10: return crypto.publicEncrypt({ key: publicKey, padding: crypto.constants.RSA\_PKCS1\_OAEP\_PADDING }, dataKey);
 - **Why it matters**: Data or keys encrypted this way can be decrypted later, including copies taken today.
 - **Broken by**: quantum computer, factoring break
 - **Note**: Raised one level by Mosca's rule: shelf life 10 + migration 3 = 13 years, more than the 9 years to 2035.
@@ -85,7 +85,7 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 ### [CRITICAL] nginx ssl_ciphers includes RSA key-transport suites
 
 - **Target**: `nginx: server example.com www.example.com origin.example.com`
-- **Evidence**: ssl_ciphers "HIGH:!aNULL:!MD5" (nginx default) allows RSA key transport via HIGH. Confirm with: pqc-check hosts &lt;host&gt;
+- **Evidence**: ssl\_ciphers "HIGH:!aNULL:!MD5" (nginx default) allows RSA key transport via HIGH. Confirm with: pqc-check hosts &lt;host&gt;
 - **Why it matters**: Clients that pick these suites have no forward secrecy.
 - **Broken by**: quantum computer, factoring break
 - **Note**: Raised one level by Mosca's rule: shelf life 10 + migration 3 = 13 years, more than the 9 years to 2035.
@@ -103,7 +103,7 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 ### [MEDIUM] Code generates RSA keys
 
 - **Target**: `sample-app/keys.py`
-- **Evidence**: 1 line(s), first at line 5: return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+- **Evidence**: 1 line(s), first at line 5: return rsa.generate\_private\_key(public\_exponent=65537, key\_size=2048)
 - **Why it matters**: New RSA keys extend your dependency on RSA.
 - **Broken by**: quantum computer, factoring break
 - **Fingerprint**: `7f27fd6513537fd6` (to suppress it, add `fp:7f27fd6513537fd6` to .pqcignore)
@@ -119,7 +119,7 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 ### [LOW] Code signs or verifies with ECDSA or EdDSA
 
 - **Target**: `sample-app/keys.py`
-- **Evidence**: 1 line(s), first at line 8: return ec.generate_private_key(ec.SECP256R1())
+- **Evidence**: 1 line(s), first at line 8: return ec.generate\_private\_key(ec.SECP256R1())
 - **Why it matters**: Safe against a factoring break; vulnerable to a quantum computer or discrete-log break.
 - **Broken by**: quantum computer, discrete-log break
 - **Fingerprint**: `bb7a4ce037fb3d73` (to suppress it, add `fp:bb7a4ce037fb3d73` to .pqcignore)
@@ -127,7 +127,7 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 ### [LOW] Code uses MD5 or SHA-1
 
 - **Target**: `sample-app/auth.js`
-- **Evidence**: 1 line(s), first at line 14: return crypto.createHash('md5').update(parts.join('|')).digest('hex');
+- **Evidence**: 1 line(s), first at line 14: return crypto.createHash('md5').update(parts.join('\|')).digest('hex');
 - **Why it matters**: Broken for collision resistance. Fine for non-security checksums and HMAC-SHA1 in TOTP; review each use.
 - **Broken by**: already weak today
 - **Fingerprint**: `87706e66479e7c32` (to suppress it, add `fp:87706e66479e7c32` to .pqcignore)
@@ -138,8 +138,8 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 
 | asset | algorithms |
 |---|---|
-| sample-app/auth.js | ["RSA signature","RSA encryption","MD5/SHA-1"] |
-| sample-app/keys.py | ["RSA keygen","ECDSA/EdDSA signature"] |
+| sample-app/auth.js | \["RSA signature","RSA encryption","MD5/SHA-1"\] |
+| sample-app/keys.py | \["RSA keygen","ECDSA/EdDSA signature"\] |
 
 ### nginx-server
 
@@ -151,7 +151,7 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 
 - Scanned 2 file(s); skipped 0 dependency/build folder(s), 0 file(s) over 1.5 MB, 0 excluded path(s). Comment-only lines are ignored except for private keys; .env files are scanned but their lines are never shown.
 - Crypto-agility signal: algorithm names appear directly in 2 file(s). Moving them behind one crypto layer makes the next migration a configuration change.
-- nginx: the http-level ssl_protocols "TLSv1 TLSv1.1 TLSv1.2 TLSv1.3" allows TLS 1.0/1.1, but every TLS server block overrides it, so it applies to nothing today. Tidy it so a future server block cannot inherit it.
+- nginx: the http-level ssl\_protocols "TLSv1 TLSv1.1 TLSv1.2 TLSv1.3" allows TLS 1.0/1.1, but every TLS server block overrides it, so it applies to nothing today. Tidy it so a future server block cannot inherit it.
 - This tool sees only what you point it at. Connections between your own services, a CDN and its origin, and third-party APIs need their own checks (see docs/ORIGIN_PROBE.md).
 - Code findings are pattern matches: review each line to see whether the key protects long-lived data, short-lived tokens or nothing sensitive.
 

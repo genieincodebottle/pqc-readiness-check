@@ -33,7 +33,7 @@ test('parseIgnore: rules, targets, fingerprints, expiry, reasons and every error
     const bad = parseIgnore('NOPE\n*\nfp:12\nfp:0123456789abcdef host\nCERT_RSA a b\nCERT_RSA until=soon\nCERT_RSA until=2026-13-45\n').errors;
     assert.equal(bad.length, 7, bad.join('\n'));
     assert.match(bad[0], /line 1: unknown rule id NOPE/);
-    assert.match(bad[1], /needs a target pattern/);
+    assert.match(bad[1], /needs a narrower target pattern/);
     assert.match(bad[2], /16 hex/);
 });
 
@@ -78,8 +78,14 @@ test('runChecks applies an ignore file and a baseline, and rejects bad ones befo
 });
 
 test('SARIF: levels, security-severity, file locations, fingerprints, suppressions, no info results', async () => {
-    const { report } = await codeReport({ ignore: 'CODE_WEAK_HASH *' });
+    const { report: scanned } = await codeReport({ ignore: 'CODE_WEAK_HASH *' });
+    // The temp folder is outside the repository; place the findings at src/auth.js as a repo scan would.
+    const inRepo = (f) => ({ ...f, file: 'src/auth.js', target: 'src/auth.js' });
+    const report = { ...scanned, findings: scanned.findings.map(inRepo), suppressed: scanned.suppressed.map(inRepo) };
     const withInfo = { ...report, findings: [...report.findings, { ...F('TLS_HYBRID_OK', 'x:443', 'info'), fingerprint: 'ffffffffffffffff' }, { ...F('CERT_RSA', 'api.example.com:443', 'medium'), fingerprint: 'eeeeeeeeeeeeeeee' }] };
+    // A code file outside the repository is reported at the anchor, never as "../" (GitHub rejects that).
+    const outside = buildSarif({ ...scanned, suppressed: [] }).runs[0].results;
+    assert.ok(outside.every((r) => r.locations[0].physicalLocation.artifactLocation.uri === '.pqcignore'));
     const s = buildSarif(withInfo);
     const run = s.runs[0];
     assert.equal(s.version, '2.1.0');

@@ -50,7 +50,11 @@ export function buildSarif(report, { cwd = process.cwd(), anchor } = {}) {
     const ruleIds = [...new Set(all.map(({ f }) => f.id))].sort();
     const index = new Map(ruleIds.map((id, i) => [id, i]));
     const results = all.map(({ f, suppressed }) => {
-        const isFile = f.source === 'code' || (!f.source && Array.isArray(f.locations));
+        // Code scanning only accepts paths inside the repository: a file outside the working folder
+        // ("../x.js", "/abs/x.js", "D:/x.js") is reported like a resource, at the anchor file.
+        const rel = String(f.file || f.target || '').replace(/\\/g, '/');
+        const insideRepo = rel && !rel.startsWith('../') && !rel.startsWith('/') && !/^[A-Za-z]:/.test(rel);
+        const isFile = (f.source === 'code' || (!f.source && Array.isArray(f.locations))) && insideRepo;
         const lines = isFile && Array.isArray(f.locations) && f.locations.length ? f.locations : [1];
         const physical = (line) => ({ physicalLocation: { artifactLocation: { uri: isFile ? toUri(f.file || f.target, cwd) : anchorUri,...(isFile ? { uriBaseId: '%SRCROOT%' } : {}) }, region: { startLine: line } } });
         const res = {

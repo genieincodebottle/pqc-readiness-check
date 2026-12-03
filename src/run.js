@@ -42,7 +42,8 @@ export async function runChecks(options = {}) {
     if (options === null || typeof options !== 'object') throw new TypeError('runChecks expects an options object.');
     const { exclude = [], nginx = null, aws = null, mosca = {}, timeoutMs = 10000, concurrency = 8, dnsResolver, ignore = null, baseline = null, onProgress = () => {} } = options;
     const lists = Object.fromEntries(LISTS.map((k) => [k, options[k] ?? []]));
-    for (const k of LISTS) if (!isStrArray(lists[k]) && lists[k].length !== 0) throw new TypeError(`${k} must be an array of strings.`);
+    for (const k of LISTS) if (!Array.isArray(lists[k]) || (lists[k].length && !isStrArray(lists[k]))) throw new TypeError(`${k} must be an array of strings.`);
+    if (aws?.regions != null && !isStrArray(aws.regions)) throw new TypeError('aws.regions must be an array of region names, such as ["us-east-1", "eu-west-1"].');
     const k8s = opt(options.k8s, 'k8s'), azure = opt(options.azure, 'azure'), gcp = opt(options.gcp, 'gcp');
     for (const [name, v] of [['nginx', nginx], ['aws', aws], ...Object.keys(CONFIGS).map((k) => [k, options[k]])]) {
         if (v != null && v !== false && (typeof v !== 'object' || Array.isArray(v))) throw new TypeError(`${name} must be an options object.`);
@@ -74,6 +75,10 @@ export async function runChecks(options = {}) {
         ignoreEntries = parsed.entries;
     }
     if (baseline != null && (typeof baseline !== 'object' || !Array.isArray(baseline.findings))) throw new TypeError('baseline must be an earlier JSON report object.');
+    if (baseline) {
+        const bad = baseline.findings.findIndex((f) => !f || typeof f !== 'object' || typeof f.target !== 'string' || !(typeof f.id === 'string' || typeof f.rule === 'string' || typeof f.fingerprint === 'string'));
+        if (bad >= 0) throw new TypeError(`baseline finding ${bad + 1} is not a finding from a pqc-readiness-check report.`);
+    }
 
     const m = moscaRule(mosca); // validates the Mosca inputs before any network work
     const runtime = checkRuntime();

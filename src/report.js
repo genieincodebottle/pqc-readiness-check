@@ -2,7 +2,7 @@
 import { REFERENCES } from './rules.js';
 import { SCENARIOS } from './risk.js';
 
-export const VERSION = '0.2.1';
+export const VERSION = '0.2.2';
 
 const SEV_LABEL = { critical: 'CRITICAL', high: 'HIGH', medium: 'MEDIUM', low: 'LOW', info: 'INFO' };
 const PHASE_LABEL = { now: 'Now', next: 'Next', planned: 'Planned' };
@@ -10,8 +10,13 @@ const BREAKS_LABEL = { quantum: 'quantum computer', factoring: 'factoring break'
 
 // Untrusted text (code snippets, server names, cloud resource names) is escaped so it cannot inject
 // HTML into a rendered report or break a Markdown table.
-const txt = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, ' ');
-const esc = (s) => txt(s).replace(/\|/g, '\\|');
+// Markdown syntax in scanned text (a certificate issuer such as "![x](https://evil/p.png)") is
+// backslash-escaped so it shows as text, never as a link, image or formatting. Long values are cut.
+const clip = (s) => { const v = String(s ?? ''); return v.length > 600 ? `${v.slice(0, 600)}...` : v; };
+const txt = (s) => clip(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, ' ')
+    .replace(/[\\`*_[\]~|]/g, '\\$&');
+// Table cells: escape backslashes first, then pipes, so "a\|b" cannot close a cell early.
+const esc = txt; // txt already escapes backslashes and pipes, so it is safe in table cells
 const code = (s) => '`' + String(s ?? '').replace(/`/g, "'").replace(/\r?\n/g, ' ') + '`';
 
 export function buildJson({ inputs, mosca, summary, scenarios, plan, findings, suppressed = [], baseline = null, inventory, notes, runtime }) {
@@ -34,7 +39,7 @@ export function buildSummary(r, { maxItems = 10 } = {}) {
     const items = r.findings.filter((f) => f.severity !== 'info');
     if (items.length) {
         L.push('| Severity | Finding | Target |', '|---|---|---|');
-        for (const f of items.slice(0, maxItems)) L.push(`| ${SEV_LABEL[f.severity]}${f.baselineState === 'new' ? ' (new)' : ''} | ${esc(f.title)} | ${code(f.target)} |`);
+        for (const f of items.slice(0, maxItems)) L.push(`| ${SEV_LABEL[f.severity]}${f.baselineState === 'new' ? ' (new)' : ''} | ${esc(f.title)} | ${esc(f.target)} |`);
         if (items.length > maxItems) L.push('', `...and ${items.length - maxItems} more in the full report.`);
         L.push('');
     } else L.push('No findings to act on.', '');
@@ -113,7 +118,7 @@ export function buildMarkdown(r) {
     if (r.suppressed?.length) {
         L.push('## Suppressed', '');
         L.push('| Severity | Finding | Target | Reason | Until |', '|---|---|---|---|---|');
-        for (const f of r.suppressed) L.push(`| ${SEV_LABEL[f.severity]} | ${esc(f.title)} | ${code(f.target).replace(/\|/g, '\\|')} | ${esc(f.suppressedBy?.reason || '-')} | ${esc(f.suppressedBy?.until || '-')} |`);
+        for (const f of r.suppressed) L.push(`| ${SEV_LABEL[f.severity]} | ${esc(f.title)} | ${esc(f.target)} | ${esc(f.suppressedBy?.reason || '-')} | ${esc(f.suppressedBy?.until || '-')} |`);
         L.push('');
     }
 

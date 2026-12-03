@@ -9,6 +9,7 @@
 import tls from 'node:tls';
 import net from 'node:net';
 import { X509Certificate } from 'node:crypto';
+import { cutAtAny } from './text.js';
 
 const RSA_KX_SUITES = 'AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA256:AES256-SHA256:AES128-SHA:AES256-SHA';
 const RSA_SIGALGS = 'rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha256:rsa_pkcs1_sha384:rsa_pkcs1_sha512';
@@ -39,7 +40,7 @@ export function parseTarget(raw) {
     if (!PROTOCOLS[proto]) throw new Error(`Unsupported protocol "${proto}" in ${input}. Use one of: ${Object.keys(PROTOCOLS).join(', ')}`);
     s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^[^@/]*@/, '');
     if (!s) throw new Error('Empty host');
-    s = s.replace(/[/?#].*$/, '');
+    s = cutAtAny(s, '/?#');
     let host, port = PROTOCOLS[proto].port;
     const bracket = /^\[([^\]]+)\](?::(\d+))?$/.exec(s);
     if (bracket) { host = bracket[1]; if (bracket[2]) port = Number(bracket[2]); }
@@ -118,6 +119,10 @@ function handshake({ host, port, proto = 'https' }, options, timeoutMs) {
         const hard = setTimeout(() => finish({ ok: false, error: 'timeout', timeout: true }), timeoutMs * 2 + 2000);
         const kind = PROTOCOLS[proto]?.starttls;
         const go = (socket) => {
+            // rejectUnauthorized: false is deliberate. This is an inspection probe: it must finish the
+            // handshake with servers whose certificate is expired, self-signed or for another name, to
+            // report their key exchange and certificate. No application data is ever sent, and whether
+            // the certificate was trusted is recorded (s.authorized) and shown in the report.
             s = tls.connect({ ...(socket ? { socket } : { host, port }), servername: net.isIP(host) ? undefined : host, rejectUnauthorized: false, timeout: timeoutMs, ...options }, () => {
                 const peer = s.getPeerCertificate(true);
                 finish({ ok: true, protocol: s.getProtocol(), cipher: s.getCipher()?.standardName, authorized: s.authorized, authorizationError: s.authorizationError ? String(s.authorizationError) : null, cert: certInfo(peer) });
@@ -214,8 +219,11 @@ export function classifyHost(r) {
     for (const c of certs) {
         const k = c.key;
         const alsoNote = c === rsaAlt && cert ? ' Served to clients that only accept RSA signatures (this server also has a different certificate).' : '';
+        const before = findings.length;
         if (k.type === 'RSA') add(k.bits < 2048 ? 'CERT_RSA_WEAK' : 'CERT_RSA', `Leaf key RSA ${k.bits}, issuer ${c.issuer || '?'}, expires ${c.validTo || '?'}.${alsoNote}`);
         else if (k.type === 'EC') add('CERT_ECDSA', `Leaf key ${/^Ed/.test(k.curve) ? k.curve : `EC ${k.curve}`}, issuer ${c.issuer || '?'}, expires ${c.validTo || '?'}.`);
+        // The second certificate gets its own fingerprint (stable across renewals, unlike the cert hash).
+        if (c === rsaAlt && cert && findings.length > before) findings[findings.length - 1].fpKey = 'rsa-only-clients';
     }
     if (!r.base.ok && !r.hybrid.ok) untestable.push(`a normal handshake (${r.base.error}); results come from the probes that completed`);
 
