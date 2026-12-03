@@ -9,7 +9,7 @@
 
 RSA and elliptic-curve cryptography protect most key exchange and digital signatures today. NIST plans to deprecate them after 2030 and disallow them after 2035 ([IR 8547](https://csrc.nist.gov/pubs/ir/8547/final)). Traffic recorded now can be decrypted once a large quantum computer exists, and a classical breakthrough would break them sooner.
 
-**This tool finds where your systems depend on RSA and elliptic curves, rates the risk, and gives you a step-by-step mitigation plan.** It only reads; it never changes anything.
+**This tool finds where your systems depend on RSA and elliptic curves, rates the risk, and gives you a step-by-step mitigation plan.** It only reads; it never changes anything. Use it as a command-line tool or as a JavaScript library.
 
 ---
 
@@ -19,6 +19,7 @@ RSA and elliptic-curve cryptography protect most key exchange and digital signat
 - [Quick start](#quick-start)
 - [What you get](#what-you-get)
 - [Commands and options](#commands-and-options)
+- [Use as a library](#use-as-a-library)
 - [How risk is rated](#how-risk-is-rated)
 - [Safety](#safety)
 - [Limits](#limits)
@@ -29,29 +30,38 @@ RSA and elliptic-curve cryptography protect most key exchange and digital signat
 
 | Source | Checks |
 |---|---|
-| **Websites and APIs** | Hybrid post-quantum key exchange (X25519MLKEM768), RSA key exchange with no forward secrecy, TLS 1.0/1.1, certificate key type |
-| **Source code** | RSA and ECC encryption, keys and signatures (RS256, ES256, ...), weak hashes and ciphers, legacy TLS, committed private keys. 12 languages plus Terraform and YAML |
-| **nginx** | Effective TLS protocols, ciphers and curves per server, and whether its OpenSSL supports ML-KEM |
-| **AWS** | CloudFront, ACM certificates, signed-URL keys, KMS keys, RDS, load balancers |
+| **Websites and APIs** | Hybrid post-quantum key exchange (X25519MLKEM768), RSA key exchange with no forward secrecy, TLS 1.0/1.1, certificate key types (including servers that hold both an ECDSA and an RSA certificate) |
+| **Source code** | RSA and ECC encryption, keys and signatures (RS256, ES256, ...), weak hashes and ciphers, legacy TLS, committed private keys. 12 languages plus Terraform, YAML, Dockerfiles and `.env` |
+| **nginx** | Effective TLS protocols, ciphers and key-exchange groups per server (following `include` files), and whether its OpenSSL supports ML-KEM |
+| **AWS** | CloudFront, ACM certificates, signed-URL keys, KMS keys, RDS and Aurora, load balancers, across regions |
 
 ---
 
 ## Quick start
 
-Needs Node 22 or later. Check that it can offer ML-KEM with `node -p process.versions.openssl` (3.5 or later).
+Needs **Node 22 or later**. To check websites, Node must also be able to offer ML-KEM: `node -p process.versions.openssl` should print 3.5 or later.
+
+Replace `your-domain.com` with your own website or API:
+
+```bash
+npx pqc-readiness-check hosts your-domain.com
+```
+
+Or clone the repository and run it from there:
 
 ```bash
 git clone https://github.com/genieincodebottle/pqc-readiness-check.git
 cd pqc-readiness-check
-node bin/pqc-check.js hosts example.com
+node bin/pqc-check.js hosts your-domain.com
 ```
 
-Output for example.com on 2026-12-03:
+For example, `hosts example.com` printed this on 2026-12-03:
 
 ```
-Highest severity: HIGH  (critical 0, high 2, medium 0, low 1, info 1)
+Highest severity: HIGH  (critical 0, high 2, medium 1, low 1, info 1)
   [HIGH] Endpoint accepts TLS 1.0 or 1.1
   [HIGH] Endpoint accepts RSA key transport (TLS 1.2 cipher suites without ECDHE)
+  [MEDIUM] Server certificate uses an RSA key
   [LOW] Server certificate uses an elliptic-curve key
 
 Report: pqc-report.md
@@ -78,22 +88,51 @@ A Markdown report for people and a JSON file for tools. See the [sample report](
 
 ## Commands and options
 
+Every value below is a placeholder. Use your own domains, folders, files, AWS profile and regions.
+
 | Command | Example |
 |---|---|
-| `hosts` | `node bin/pqc-check.js hosts example.com api.example.com:8443` |
-| `code` | `node bin/pqc-check.js code ./src` |
-| `nginx` | `sudo nginx -T > nginx-T.txt` then `node bin/pqc-check.js nginx nginx-T.txt --nginx-v nginx-V.txt` |
-| `aws` | `node bin/pqc-check.js aws --profile readonly --region us-east-1` |
-| `all` | `node bin/pqc-check.js all --config pqc.config.json` ([example config](examples/pqc.config.example.json)) |
+| `hosts` | `pqc-check hosts your-domain.com api.your-domain.com:8443` |
+| `code` | `pqc-check code ./src --exclude "test/fixtures/**"` |
+| `nginx` | On the server: `sudo nginx -T > nginx-T.txt` and `nginx -V 2> nginx-V.txt`, then `pqc-check nginx nginx-T.txt --nginx-v nginx-V.txt` |
+| `aws` | `pqc-check aws --profile your-readonly-profile --regions us-east-1,eu-west-1` |
+| `all` | `pqc-check all --config pqc.config.json` (see the [example config](examples/pqc.config.example.json)) |
+
+`pqc-check` is the installed command. Without installing, use `npx pqc-readiness-check` or `node bin/pqc-check.js` in its place.
 
 | Option | Purpose |
 |---|---|
 | `--fail-on high` | Exit with code 2 on high or critical findings, for CI |
 | `--shelf-life 10 --migration 3` | Years your data must stay secret, and years to migrate (default 5 and 3) |
-| `--out report` | Report file name (default `pqc-report`) |
+| `--out reports/pqc` | Report file name (default `pqc-report`) |
 | `--json` | Print JSON instead of the summary |
 
-Run `node bin/pqc-check.js --help` for the full list.
+Run `pqc-check --help` for the full list. Exit codes: 0 done, 1 error, 2 a finding at or above `--fail-on`.
+
+---
+
+## Use as a library
+
+```bash
+npm install pqc-readiness-check
+```
+
+```js
+import { writeFile } from 'node:fs/promises';
+import { runChecks, buildMarkdown } from 'pqc-readiness-check';
+
+const report = await runChecks({
+    hosts: ['your-domain.com'],
+    code: ['./src'],
+    mosca: { shelfLifeYears: 10, migrationYears: 3 },
+});
+
+console.log(report.summary.worst);   // highest severity, for example 'high'
+console.log(report.plan[0]?.title);  // the most urgent fix, if any
+await writeFile('pqc-report.md', buildMarkdown(report));
+```
+
+`runChecks` returns the report object and never writes files. Each scanner (`scanHosts`, `scanCode`, `scanNginx`, `scanAws`), the risk engine and the rules are exported too, with TypeScript types.
 
 ---
 
@@ -111,8 +150,10 @@ The rules live in [src/rules.js](src/rules.js) as plain data you can read and ad
 
 - **Read-only.** Host checks are normal TLS handshakes. The AWS scanner can only call `list`, `get` and `describe` operations.
 - **Local only.** No telemetry, no uploads.
-- **No secrets printed.** Committed private keys are reported by file and line, never shown.
+- **No secrets printed.** Private keys and `.env` lines are never shown, and long strings in code snippets are redacted.
 - Reports and `nginx -T` output describe your infrastructure, so keep them private (they are git-ignored).
+
+Found a security problem? See [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -125,4 +166,4 @@ The rules live in [src/rules.js](src/rules.js) as plain data you can read and ad
 
 ## License
 
-[MIT](LICENSE). Contributions welcome: run `npm test` before opening a pull request.
+[MIT](LICENSE). Changes are listed in the [changelog](CHANGELOG.md). Contributions welcome: run `npm test` before opening a pull request.

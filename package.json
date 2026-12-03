@@ -1,22 +1,50 @@
 {
   "name": "pqc-readiness-check",
   "version": "0.1.0",
-  "description": "Trace where your systems use RSA and elliptic-curve cryptography, rate the post-quantum risk, and get a mitigation plan. Read-only.",
+  "description": "Post-quantum cryptography readiness check: trace RSA and elliptic-curve use in TLS endpoints, code, nginx and AWS, rate the risk, and get a mitigation plan. Read-only. CLI and library.",
   "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js"
+    },
+    "./package.json": "./package.json"
+  },
   "bin": {
+    "pqc-readiness-check": "bin/pqc-check.js",
     "pqc-check": "bin/pqc-check.js"
   },
+  "files": [
+    "bin/",
+    "src/",
+    "docs/",
+    "README.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "LICENSE"
+  ],
   "scripts": {
     "test": "node --test \"test/*.test.js\""
   },
   "engines": {
     "node": ">=22"
   },
-  "keywords": ["post-quantum", "pqc", "ml-kem", "tls", "cryptography", "crypto-agility", "security", "aws", "nginx"],
+  "sideEffects": false,
+  "keywords": ["post-quantum", "post-quantum-cryptography", "pqc", "ml-kem", "ml-dsa", "tls", "cryptography", "crypto-agility", "security", "audit", "aws", "nginx", "cli"],
+  "author": "genieincodebottle",
   "license": "MIT",
+  "homepage": "https://github.com/genieincodebottle/pqc-readiness-check#readme",
+  "bugs": {
+    "url": "https://github.com/genieincodebottle/pqc-readiness-check/issues"
+  },
   "repository": {
     "type": "git",
-    "url": "https://github.com/genieincodebottle/pqc-readiness-check.git"
+    "url": "git+https://github.com/genieincodebottle/pqc-readiness-check.git"
   },
-  "files": ["bin/", "src/", "docs/", "examples/", "README.md", "LICENSE"]
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
 }

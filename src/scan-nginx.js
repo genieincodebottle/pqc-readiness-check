@@ -1,9 +1,11 @@
-// nginx scanner. Input: the output of `sudo nginx -T` (full config with includes) and,
-// optionally, `nginx -V` output or an OpenSSL version string. Works out the EFFECTIVE
-// ssl_protocols / ssl_ciphers / ssl_ecdh_curve for every TLS server block.
+// nginx scanner. Input: the output of `sudo nginx -T` (every config file, separated by
+// "# configuration file <path>:" lines) and optionally `nginx -V` output or an OpenSSL version.
+// It follows `include` directives the way nginx does, so settings in an included file count in
+// the block that includes them, then works out the EFFECTIVE ssl_protocols / ssl_ciphers /
+// groups for every TLS server block (http and stream).
 
-const NGINX_DEFAULT_PROTOCOLS = ['TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3'];
 const NGINX_DEFAULT_CIPHERS = 'HIGH:!aNULL:!MD5';
+const MAX_INCLUDE_DEPTH = 12;
 
 function versionAtLeast(v, major, minor) {
     const [a, b] = String(v).split('.').map((n) => parseInt(n, 10));
@@ -16,95 +18,179 @@ export function opensslFromNginxV(text) {
     return (running || built)?.[1] || null;
 }
 
-/** Parse config text into http-level directives and server blocks. */
+/** Split `nginx -T` output into [{ path, content }]. Plain config text becomes one file. */
+export function splitDump(text) {
+    const files = [];
+    let cur = null;
+    for (const line of String(text ?? '').split(/\r?\n/)) {
+        const m = /^# configuration file (.+?):\s*$/.exec(line);
+        if (m) { cur = { path: m[1], content: [] }; files.push(cur); continue; }
+        if (!cur) { cur = { path: '(input)', content: [] }; files.push(cur); }
+        cur.content.push(line);
+    }
+    return files.map((f) => ({ path: f.path, content: f.content.join('\n') }));
+}
+
+/** Tokenize nginx config into statements: {t:'open',name,args} | {t:'close'} | {t:'dir',name,args}. */
+export function tokenize(text) {
+    const out = [];
+    let words = [], word = '', i = 0;
+    const s = String(text);
+    const push = () => { if (word) { words.push(word); word = ''; } };
+    while (i < s.length) {
+        const c = s[i];
+        if (c === '#') { while (i < s.length && s[i] !== '\n') i++; continue; }
+        if (c === '"' || c === "'") {
+            const q = c; i++;
+            while (i < s.length && s[i] !== q) { if (s[i] === '\\' && i + 1 < s.length) { word += s[i + 1]; i += 2; continue; } word += s[i++]; }
+            i++; continue;
+        }
+        if (c === '$' && s[i + 1] === '{') {
+            const end = s.indexOf('}', i);
+            if (end < 0) { word += s.slice(i); i = s.length; continue; } // unbalanced: take the rest, never loop
+            word += s.slice(i, end + 1); i = end + 1; continue;
+        }
+        if (/\s/.test(c)) { push(); i++; continue; }
+        if (c === '{') { push(); out.push({ t: 'open', name: words[0] || '', args: words.slice(1) }); words = []; i++; continue; }
+        if (c === '}') { push(); if (words.length) out.push({ t: 'dir', name: words[0], args: words.slice(1) }); words = []; out.push({ t: 'close' }); i++; continue; }
+        if (c === ';') { push(); if (words.length) out.push({ t: 'dir', name: words[0], args: words.slice(1) }); words = []; i++; continue; }
+        word += c; i++;
+    }
+    push();
+    if (words.length) out.push({ t: 'dir', name: words[0], args: words.slice(1) });
+    return out;
+}
+
+function globToRegExp(glob) {
+    return new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')}$`);
+}
+
+/** Statements of a file with every resolvable include inlined in place. */
+function expand(file, files, prefix, notes, depth = 0, seen = new Set()) {
+    if (depth > MAX_INCLUDE_DEPTH || seen.has(file.path)) return [];
+    const nextSeen = new Set(seen).add(file.path);
+    const out = [];
+    for (const st of tokenize(file.content)) {
+        if (st.t === 'dir' && st.name === 'include' && st.args[0]) {
+            const pat = st.args[0].startsWith('/') ? st.args[0] : `${prefix}${st.args[0]}`;
+            const re = globToRegExp(pat);
+            const matches = files.filter((f) => re.test(f.path));
+            if (!matches.length && files.length > 1 && !/\*/.test(pat)) notes.push(`include ${st.args[0]} not found in the dump; its settings were not checked.`);
+            for (const m of matches) out.push(...expand(m, files, prefix, notes, depth + 1, nextSeen));
+            continue;
+        }
+        out.push(st);
+    }
+    return out;
+}
+
+/** Parse config text (a full `nginx -T` dump or one file) into http/stream settings and servers. */
 export function parseNginx(text) {
-    const http = {};
+    const files = splitDump(text);
+    const notes = [];
+    const main = files[0];
+    const prefix = main && /^\/.+\//.test(main.path) ? main.path.replace(/[^/]+$/, '') : '/etc/nginx/';
+    // A full dump starts at the main file; files only reached by include are inlined there.
+    const included = new Set();
+    for (const f of files) for (const st of tokenize(f.content)) {
+        if (st.t === 'dir' && st.name === 'include' && st.args[0]) {
+            const pat = st.args[0].startsWith('/') ? st.args[0] : `${prefix}${st.args[0]}`;
+            const re = globToRegExp(pat);
+            for (const g of files) if (g !== f && re.test(g.path)) included.add(g.path);
+        }
+    }
+    const roots = files.filter((f) => !included.has(f.path));
+    const stmts = roots.flatMap((f) => [{ t: 'file' }, ...expand(f, files, prefix, notes)]);
+
+    const ctx = { http: {}, stream: {} };
     const servers = [];
     const stack = [];
     let current = null;
-    // `nginx -T` prints every included file separately, so a server block from sites-enabled
-    // appears at the TOP level of its own file, not inside http {}. Each file starts at depth 0,
-    // and top-level server blocks / ssl_* directives in included files belong to http.
-    for (const raw of String(text).split(/\r?\n/)) {
-        if (/^# configuration file /.test(raw)) { stack.length = 0; current = null; continue; }
-        const line = raw.replace(/#.*$/, '').trim();
-        if (!line) continue;
-        // Put every `{`, `}` and `;` at a line end so `server {`, `}` and two directives on one
-        // line all parse. A part ending in `{` keeps its block name in front of the brace.
-        const parts = line.replace(/\{/g, ' {\n').replace(/\}/g, '\n}\n').replace(/;/g, ';\n').split('\n');
-        for (const part of parts.map((s) => s.trim()).filter(Boolean)) {
-            if (part.endsWith('{')) {
-                const name = part.replace('{', '').trim().split(/\s+/)[0] || '';
-                stack.push(name);
-                const parent = stack[stack.length - 2];
-                if (name === 'server' && stack.filter((n) => n === 'server').length === 1 && (parent === 'http' || parent === undefined)) {
-                    current = { names: [], listens: [], directives: {} };
-                    servers.push(current);
-                }
-                continue;
+    for (const st of stmts) {
+        if (st.t === 'file') { stack.length = 0; current = null; continue; }
+        if (st.t === 'open') {
+            stack.push(st.name);
+            const parent = stack[stack.length - 2];
+            if (st.name === 'server' && stack.filter((n) => n === 'server').length === 1 && ['http', 'stream', undefined].includes(parent)) {
+                current = { context: parent === 'stream' ? 'stream' : 'http', names: [], listens: [], directives: {} };
+                servers.push(current);
             }
-            if (part === '}') {
-                const name = stack.pop();
-                if (name === 'server' && current && !stack.includes('server')) current = null;
-                continue;
-            }
-            const m = /^([a-z_]+)\s+(.*?);?$/.exec(part);
-            if (!m) continue;
-            const [, key, value] = m;
-            const ctx = stack[stack.length - 1];
-            if (ctx === 'http' || (ctx === undefined && key.startsWith('ssl_'))) http[key] = value.replace(/;$/, '').trim();
-            else if (ctx === 'server' && current) {
-                if (key === 'server_name') current.names.push(...value.replace(/;$/, '').trim().split(/\s+/));
-                else if (key === 'listen') current.listens.push(value.replace(/;$/, '').trim());
-                else current.directives[key] = value.replace(/;$/, '').trim();
-            }
+            continue;
         }
+        if (st.t === 'close') {
+            const name = stack.pop();
+            if (name === 'server' && !stack.includes('server')) current = null;
+            continue;
+        }
+        const value = st.args.join(' ');
+        const top = stack[stack.length - 1];
+        if (top === 'http' || top === 'stream') ctx[top][st.name] = value;
+        else if (top === undefined && st.name.startsWith('ssl_')) ctx.http[st.name] = value; // standalone included file
+        else if (top === 'server' && current) {
+            if (st.name === 'server_name') current.names.push(...st.args);
+            else if (st.name === 'listen') current.listens.push(value);
+            else if (st.name === 'ssl_conf_command' && /^(Groups|Curves)$/i.test(st.args[0] || '')) current.directives.ssl_groups = st.args.slice(1).join(' ');
+            else current.directives[st.name] = value;
+        }
+        if ((top === 'http' || top === 'stream') && st.name === 'ssl_conf_command' && /^(Groups|Curves)$/i.test(st.args[0] || '')) ctx[top].ssl_groups = st.args.slice(1).join(' ');
     }
-    return { http, servers };
+    return { http: ctx.http, stream: ctx.stream, servers, notes, files: files.map((f) => f.path) };
 }
 
 function rsaKxIn(ciphers) {
     const s = ciphers.replace(/['"]/g, '');
     if (/!k?RSA\b/.test(s)) return [];
-    const tokens = s.split(/[:\s]+/).filter((t) => t && !/^[!+-]/.test(t));
+    const tokens = s.split(/[:\s]+/).filter((t) => t && !/^[!+-]/.test(t) && !/^@/.test(t));
     return tokens.filter((t) => /^(HIGH|MEDIUM|ALL|DEFAULT|RSA|kRSA|AES\w*|CAMELLIA\w*|DES\w*|RC4\w*|SEED\w*|IDEA\w*)/.test(t) && !/ECDHE|DHE/.test(t));
 }
 
-export function scanNginx({ configText, nginxV = null, opensslVersion = null, label = 'nginx' }) {
+export function scanNginx({ configText, nginxV = null, opensslVersion = null, label = 'nginx' } = {}) {
+    if (typeof configText !== 'string' || !configText.trim()) throw new Error('scanNginx needs configText (the output of `nginx -T`).');
     const out = { findings: [], inventory: [], notes: [] };
-    const { http, servers } = parseNginx(configText);
-    const tlsServers = servers.filter((s) => s.listens.some((l) => /\bssl\b|\b443\b/.test(l)));
+    const parsed = parseNginx(configText);
+    for (const n of parsed.notes) out.notes.push(`${label}: ${n}`);
+    const tlsServers = parsed.servers.filter((s) => s.listens.some((l) => /(^|\s)ssl(\s|$)|(^|:)443(\s|$)/.test(l)) || s.directives.ssl === 'on');
     const add = (rule, target, evidence) => out.findings.push({ rule, target, source: 'nginx', evidence });
 
-    if (!tlsServers.length) out.notes.push(`${label}: no TLS server blocks found (no listen ... ssl / 443).`);
+    if (!tlsServers.length) out.notes.push(`${label}: no TLS server blocks found (no "listen ... ssl" or port 443).`);
 
     for (const s of tlsServers) {
-        const target = `${label}: server ${s.names.slice(0, 3).join(' ') || '(no server_name)'}`;
-        const protoSrc = s.directives.ssl_protocols ? 'server' : http.ssl_protocols ? 'http' : 'nginx default';
-        const protocols = (s.directives.ssl_protocols || http.ssl_protocols || NGINX_DEFAULT_PROTOCOLS.join(' ')).split(/\s+/);
+        const level = parsed[s.context];
+        const target = `${label}: ${s.context === 'stream' ? 'stream ' : ''}server ${s.names.slice(0, 3).join(' ') || s.listens[0] || '(unnamed)'}`;
+        const protoSrc = s.directives.ssl_protocols ? 'server' : level.ssl_protocols ? s.context : null;
+        const protoValue = s.directives.ssl_protocols || level.ssl_protocols;
+        if (!protoValue) {
+            add('NGINX_LEGACY_PROTOCOLS', target, 'ssl_protocols is not set, so the nginx built-in default applies. That default has long included TLSv1 and TLSv1.1 (TLSv1.3 was added in 1.23.4). Set it explicitly.');
+        }
+        const protocols = protoValue ? protoValue.split(/\s+/) : ['(nginx default)'];
         const legacy = protocols.filter((p) => p === 'TLSv1' || p === 'TLSv1.1');
         if (legacy.length) add('NGINX_LEGACY_PROTOCOLS', target, `Effective ssl_protocols ${protocols.join(' ')} (set at ${protoSrc} level).`);
 
-        const ciphersSrc = s.directives.ssl_ciphers ? 'server' : http.ssl_ciphers ? 'http' : 'nginx default';
-        const ciphers = s.directives.ssl_ciphers || http.ssl_ciphers || NGINX_DEFAULT_CIPHERS;
+        const ciphersSrc = s.directives.ssl_ciphers ? 'server' : level.ssl_ciphers ? s.context : 'nginx default';
+        const ciphers = s.directives.ssl_ciphers || level.ssl_ciphers || NGINX_DEFAULT_CIPHERS;
+        const allowsTls12 = !protoValue || protocols.some((p) => p === 'TLSv1.2' || p === 'TLSv1.1' || p === 'TLSv1');
         const rsaKx = rsaKxIn(ciphers);
-        if (rsaKx.length && protocols.includes('TLSv1.2')) {
+        if (rsaKx.length && allowsTls12) {
             add('NGINX_RSA_KX_CIPHERS', target, `ssl_ciphers "${ciphers}" (${ciphersSrc}) allows RSA key transport via ${rsaKx.slice(0, 4).join(', ')}. Confirm with: pqc-check hosts <host>`);
         }
 
-        const curve = s.directives.ssl_ecdh_curve || http.ssl_ecdh_curve || null;
-        if (curve && curve !== 'auto' && !/X25519MLKEM768/i.test(curve)) add('NGINX_CURVE_PINNED', target, `ssl_ecdh_curve ${curve}.`);
+        const groups = s.directives.ssl_groups || s.directives.ssl_ecdh_curve || level.ssl_groups || level.ssl_ecdh_curve || null;
+        if (groups && groups !== 'auto' && !/X25519MLKEM768/i.test(groups)) add('NGINX_CURVE_PINNED', target, `Key-exchange groups pinned to ${groups}.`);
 
-        out.inventory.push({ asset: target, kind: 'nginx-server', protocols, protocolsFrom: protoSrc, ciphers, ciphersFrom: ciphersSrc, ecdhCurve: curve || '(OpenSSL default)' });
+        out.inventory.push({ asset: target, kind: 'nginx-server', protocols: protocols.join(' '), protocolsFrom: protoSrc || 'nginx default', ciphers, ciphersFrom: ciphersSrc, groups: groups || '(OpenSSL default)' });
     }
 
-    if (http.ssl_protocols && /\bTLSv1(\.1)?\b(?!\.[23])/.test(http.ssl_protocols) && tlsServers.every((s) => s.directives.ssl_protocols)) {
-        out.notes.push(`${label}: the http-level ssl_protocols "${http.ssl_protocols}" allows TLS 1.0/1.1, but every TLS server block overrides it, so it applies to nothing today. Tidy it so a future server block cannot inherit it.`);
+    for (const c of ['http', 'stream']) {
+        const v = parsed[c].ssl_protocols;
+        const inScope = tlsServers.filter((s) => s.context === c);
+        if (v && /\bTLSv1(\.1)?\b(?!\.[23])/.test(v) && inScope.length && inScope.every((s) => s.directives.ssl_protocols)) {
+            out.notes.push(`${label}: the ${c}-level ssl_protocols "${v}" allows TLS 1.0/1.1, but every TLS server block overrides it, so it applies to nothing today. Tidy it so a future server block cannot inherit it.`);
+        }
     }
 
     const ossl = opensslVersion || opensslFromNginxV(nginxV);
-    if (!ossl) out.notes.push(`${label}: OpenSSL version unknown. Pass --nginx-v with the output of \`nginx -V\` to check ML-KEM support.`);
+    if (!ossl) out.notes.push(`${label}: OpenSSL version unknown. Pass the output of \`nginx -V\` to check ML-KEM support.`);
     else if (!versionAtLeast(ossl, 3, 5)) add('NGINX_OPENSSL_NO_MLKEM', `${label}: OpenSSL ${ossl}`, `nginx uses OpenSSL ${ossl}; ML-KEM needs 3.5 or later.`);
-    else out.notes.push(`${label}: OpenSSL ${ossl} supports ML-KEM; X25519MLKEM768 is on by default unless ssl_ecdh_curve overrides it.`);
+    else out.notes.push(`${label}: OpenSSL ${ossl} supports ML-KEM; X25519MLKEM768 is on by default unless a groups or ssl_ecdh_curve setting overrides it.`);
     return out;
 }

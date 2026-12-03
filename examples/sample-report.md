@@ -1,7 +1,7 @@
 # Post-quantum readiness report
 
-Generated 2026-12-03T10:53:06.982Z by pqc-readiness-check 0.1.0 (Node 22.23.4, OpenSSL 3.5.9).
-Scanned: code in examples/sample-app; nginx config.
+Generated 2026-12-03T11:09:46.588Z by pqc-readiness-check 0.1.0 (Node 22.23.4, OpenSSL 3.5.9).
+Scanned: code in C:\projects\pqc-readiness-check\examples\sample-app; nginx config.
 
 ## Summary
 
@@ -84,7 +84,7 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 ### [CRITICAL] nginx ssl_ciphers includes RSA key-transport suites
 
 - **Target**: `nginx: server example.com www.example.com origin.example.com`
-- **Evidence**: ssl_ciphers "HIGH:!aNULL:!MD5" (nginx default) allows RSA key transport via HIGH. Confirm with: pqc-check hosts <host>
+- **Evidence**: ssl_ciphers "HIGH:!aNULL:!MD5" (nginx default) allows RSA key transport via HIGH. Confirm with: pqc-check hosts &lt;host&gt;
 - **Why it matters**: Clients that pick these suites have no forward secrecy.
 - **Broken by**: quantum computer, factoring break
 - **Note**: Raised one level by Mosca's rule: shelf life 10 + migration 3 = 13 years, more than the 9 years to 2035.
@@ -136,13 +136,13 @@ Effort: medium. Affects 1 target(s): `sample-app/keys.py`.
 
 ### nginx-server
 
-| asset | protocols | protocolsFrom | ciphers | ciphersFrom | ecdhCurve |
+| asset | protocols | protocolsFrom | ciphers | ciphersFrom | groups |
 |---|---|---|---|---|---|
-| nginx: server example.com www.example.com origin.example.com | ["TLSv1.2","TLSv1.3"] | server | HIGH:!aNULL:!MD5 | nginx default | (OpenSSL default) |
+| nginx: server example.com www.example.com origin.example.com | TLSv1.2 TLSv1.3 | server | HIGH:!aNULL:!MD5 | nginx default | (OpenSSL default) |
 
 ## Notes and limits
 
-- Scanned 2 files; skipped 0 dependency/build folders and 0 files over 1.5 MB. Comment-only lines are ignored except for private keys.
+- Scanned 2 file(s); skipped 0 dependency/build folder(s), 0 file(s) over 1.5 MB, 0 excluded path(s). Comment-only lines are ignored except for private keys; .env files are scanned but their lines are never shown.
 - Crypto-agility signal: algorithm names appear directly in 2 file(s). Moving them behind one crypto layer makes the next migration a configuration change.
 - nginx: the http-level ssl_protocols "TLSv1 TLSv1.1 TLSv1.2 TLSv1.3" allows TLS 1.0/1.1, but every TLS server block overrides it, so it applies to nothing today. Tidy it so a future server block cannot inherit it.
 - This tool sees only what you point it at. Connections between your own services, a CDN and its origin, and third-party APIs need their own checks (see docs/ORIGIN_PROBE.md).

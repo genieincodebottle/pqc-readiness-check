@@ -1,6 +1,6 @@
 {
-  "code": ["examples/sample-app"],
-  "nginx": { "config": "examples/nginx-T.sample.txt", "nginxV": "examples/nginx-V.sample.txt" },
+  "code": ["sample-app"],
+  "nginx": { "config": "nginx-T.sample.txt", "nginxV": "nginx-V.sample.txt" },
   "shelfLifeYears": 10,
   "migrationYears": 3
 }

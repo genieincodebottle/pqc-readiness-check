@@ -1,0 +1,36 @@
+name: release
+# Runs when you push a version tag, for example: git tag v0.1.0 && git push origin v0.1.0
+# Publishes to npm with provenance and creates the GitHub release from CHANGELOG.md.
+# Needs either an npm trusted publisher for this repo (no secret) or an NPM_TOKEN repository secret.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write   # create the GitHub release
+  id-token: write   # npm provenance and trusted publishing
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Use an npm that supports trusted publishing
+        run: npm install -g npm@latest
+      - name: Tag must match package.json version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "v$VERSION" != "$GITHUB_REF_NAME" ]; then echo "Tag $GITHUB_REF_NAME does not match package.json version $VERSION"; exit 1; fi
+      - run: npm test
+      - name: CHANGELOG must have an entry for this version
+        run: node scripts/release-notes.js "${GITHUB_REF_NAME#v}" > notes.md
+      - name: Publish to npm
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Create the GitHub release
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

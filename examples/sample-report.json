@@ -1,7 +1,7 @@
 {
   "tool": "pqc-readiness-check",
   "version": "0.1.0",
-  "generatedAt": "2026-12-03T10:53:06.982Z",
+  "generatedAt": "2026-12-03T11:09:46.588Z",
   "runtime": {
     "ok": true,
     "openssl": "3.5.9",
@@ -10,8 +10,9 @@
   "inputs": {
     "hosts": [],
     "code": [
-      "examples/sample-app"
+      "C:\\projects\\pqc-readiness-check\\examples\\sample-app"
     ],
+    "exclude": [],
     "nginx": true,
     "aws": null
   },
@@ -423,18 +424,15 @@
     {
       "asset": "nginx: server example.com www.example.com origin.example.com",
       "kind": "nginx-server",
-      "protocols": [
-        "TLSv1.2",
-        "TLSv1.3"
-      ],
+      "protocols": "TLSv1.2 TLSv1.3",
       "protocolsFrom": "server",
       "ciphers": "HIGH:!aNULL:!MD5",
       "ciphersFrom": "nginx default",
-      "ecdhCurve": "(OpenSSL default)"
+      "groups": "(OpenSSL default)"
     }
   ],
   "notes": [
-    "Scanned 2 files; skipped 0 dependency/build folders and 0 files over 1.5 MB. Comment-only lines are ignored except for private keys.",
+    "Scanned 2 file(s); skipped 0 dependency/build folder(s), 0 file(s) over 1.5 MB, 0 excluded path(s). Comment-only lines are ignored except for private keys; .env files are scanned but their lines are never shown.",
     "Crypto-agility signal: algorithm names appear directly in 2 file(s). Moving them behind one crypto layer makes the next migration a configuration change.",
     "nginx: the http-level ssl_protocols \"TLSv1 TLSv1.1 TLSv1.2 TLSv1.3\" allows TLS 1.0/1.1, but every TLS server block overrides it, so it applies to nothing today. Tidy it so a future server block cannot inherit it."
   ]

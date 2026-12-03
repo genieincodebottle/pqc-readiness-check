@@ -18,6 +18,10 @@ const bump = (s) => SEVERITIES[Math.min(rank(s) + 1, SEVERITIES.length - 1)];
  * algorithms disallowed after 2035). All three are inputs, not predictions.
  */
 export function mosca({ shelfLifeYears = 5, migrationYears = 3, horizonYear = 2035, now = new Date() } = {}) {
+    for (const [k, v, max] of [['shelfLifeYears', shelfLifeYears, 200], ['migrationYears', migrationYears, 100]]) {
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > max) throw new Error(`${k} must be a number from 0 to ${max} (got ${v}).`);
+    }
+    if (!Number.isInteger(horizonYear) || horizonYear < 2000 || horizonYear > 2200) throw new Error(`horizonYear must be a year such as 2035 (got ${horizonYear}).`);
     const yearsToHorizon = horizonYear - now.getUTCFullYear();
     const total = shelfLifeYears + migrationYears;
     return { shelfLifeYears, migrationYears, horizonYear, yearsToHorizon, total, atRisk: total > yearsToHorizon };

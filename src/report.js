@@ -8,7 +8,11 @@ const SEV_LABEL = { critical: 'CRITICAL', high: 'HIGH', medium: 'MEDIUM', low: '
 const PHASE_LABEL = { now: 'Now', next: 'Next', planned: 'Planned' };
 const BREAKS_LABEL = { quantum: 'quantum computer', factoring: 'factoring break', dlog: 'discrete-log break', classical: 'already weak today' };
 
-const esc = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+// Untrusted text (code snippets, server names, cloud resource names) is escaped so it cannot inject
+// HTML into a rendered report or break a Markdown table.
+const txt = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, ' ');
+const esc = (s) => txt(s).replace(/\|/g, '\\|');
+const code = (s) => '`' + String(s ?? '').replace(/`/g, "'").replace(/\r?\n/g, ' ') + '`';
 
 export function buildJson({ inputs, mosca, summary, scenarios, plan, findings, inventory, notes, runtime }) {
     return {
@@ -28,9 +32,9 @@ export function buildMarkdown(r) {
     L.push(`Generated ${r.generatedAt} by pqc-readiness-check ${r.version} (Node ${r.runtime.node}, OpenSSL ${r.runtime.openssl}).`);
     const scanned = [];
     if (r.inputs.hosts?.length) scanned.push(`${r.inputs.hosts.length} host(s)`);
-    if (r.inputs.code?.length) scanned.push(`code in ${r.inputs.code.join(', ')}`);
+    if (r.inputs.code?.length) scanned.push(`code in ${r.inputs.code.map(txt).join(', ')}`);
     if (r.inputs.nginx) scanned.push('nginx config');
-    if (r.inputs.aws) scanned.push(`AWS account (${r.inputs.aws.region}${r.inputs.aws.profile ? `, profile ${r.inputs.aws.profile}` : ''})`);
+    if (r.inputs.aws) scanned.push(`AWS (${txt((r.inputs.aws.regions || [r.inputs.aws.region]).join(', '))}${r.inputs.aws.profile ? `, profile ${txt(r.inputs.aws.profile)}` : ''})`);
     L.push(`Scanned: ${scanned.join('; ') || 'nothing'}.`, '');
 
     L.push('## Summary', '');
@@ -55,7 +59,7 @@ export function buildMarkdown(r) {
     if (!r.plan.length) L.push('Nothing to do.', '');
     r.plan.forEach((p, i) => {
         L.push(`### ${i + 1}. [${SEV_LABEL[p.severity]}] ${p.title}`, '');
-        L.push(`Effort: ${p.effort}. Affects ${p.targets.length} target(s): ${p.targets.slice(0, 6).map((t) => `\`${t}\``).join(', ')}${p.targets.length > 6 ? `, and ${p.targets.length - 6} more` : ''}.`, '');
+        L.push(`Effort: ${p.effort}. Affects ${p.targets.length} target(s): ${p.targets.slice(0, 6).map(code).join(', ')}${p.targets.length > 6 ? `, and ${p.targets.length - 6} more` : ''}.`, '');
         for (const [phase, step] of p.steps) L.push(`- **${PHASE_LABEL[phase] || phase}**: ${step}`);
         L.push('');
     });
@@ -63,8 +67,8 @@ export function buildMarkdown(r) {
     L.push('## Findings', '');
     for (const f of real) {
         L.push(`### [${SEV_LABEL[f.severity]}] ${f.title}`, '');
-        L.push(`- **Target**: \`${f.target}\``);
-        L.push(`- **Evidence**: ${f.evidence}`);
+        L.push(`- **Target**: ${code(f.target)}`);
+        L.push(`- **Evidence**: ${txt(f.evidence)}`);
         L.push(`- **Why it matters**: ${f.impact}`);
         L.push(`- **Broken by**: ${f.breaks.map((b) => BREAKS_LABEL[b]).join(', ') || 'nothing known'}`);
         for (const n of f.notes) L.push(`- **Note**: ${n}`);
@@ -72,7 +76,7 @@ export function buildMarkdown(r) {
     }
     if (good.length) {
         L.push('### Already in good shape', '');
-        for (const f of good) L.push(`- ${f.title}: \`${f.target}\`. ${f.evidence}`);
+        for (const f of good) L.push(`- ${f.title}: ${code(f.target)}. ${txt(f.evidence)}`);
         L.push('');
     }
 
@@ -88,7 +92,7 @@ export function buildMarkdown(r) {
     }
 
     L.push('## Notes and limits', '');
-    for (const n of r.notes) L.push(`- ${n}`);
+    for (const n of r.notes) L.push(`- ${txt(n)}`);
     L.push('- This tool sees only what you point it at. Connections between your own services, a CDN and its origin, and third-party APIs need their own checks (see docs/ORIGIN_PROBE.md).');
     L.push('- Code findings are pattern matches: review each line to see whether the key protects long-lived data, short-lived tokens or nothing sensitive.');
     L.push('');

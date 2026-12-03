@@ -1,19 +1,20 @@
 // Source-code scanner: finds where code depends on RSA, elliptic curves, weak primitives,
 // legacy TLS, committed private keys, and where post-quantum algorithms already appear.
 // Pattern-based: it points you at lines to review, it does not prove how a key is used.
-import { readdirSync, statSync, readFileSync } from 'node:fs';
-import { join, relative, extname, basename } from 'node:path';
+import { readdirSync, statSync, readFileSync, existsSync } from 'node:fs';
+import { join, relative, extname, basename, dirname, resolve } from 'node:path';
 
-const CODE_EXT = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.go', '.java', '.kt', '.kts', '.scala',
+const CODE_EXT = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts', '.jsx', '.py', '.go', '.java', '.kt', '.kts', '.scala',
     '.cs', '.rb', '.php', '.rs', '.swift', '.c', '.cc', '.cpp', '.h', '.hpp', '.tf', '.hcl', '.yaml', '.yml', '.toml',
-    '.conf', '.ini', '.properties', '.sh']);
+    '.conf', '.ini', '.properties', '.sh', '.ps1']);
 const KEY_EXT = new Set(['.pem', '.key', '.p8']);
+const SENSITIVE_NAME = /^(\.env(\..+)?|.*\.env)$/i; // .env, .env.production, prod.env: scanned, never quoted
+const EXTRA_NAMES = new Set(['dockerfile', 'containerfile']);
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'vendor', '.next', 'coverage', '__pycache__',
-    'venv', '.venv', 'env', 'target', '.terraform', '.gradle', '.idea', '.vscode', 'bower_components']);
+    'venv', '.venv', 'env', 'target', '.terraform', '.gradle', '.idea', '.vscode', 'bower_components', '.svn', '.hg']);
 const MAX_BYTES = 1_500_000;
 const MAX_LINE = 2000;
 
-// Order matters only for readability; every pattern is checked on every line.
 export const PATTERNS = [
     { rule: 'CODE_PRIVATE_KEY', label: 'private key', re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----/, keepComments: true, hideSnippet: true },
     { rule: 'CODE_PQC_PRESENT', label: 'post-quantum', re: /\bML-?KEM(?:-?\d+)?\b|\bmlkem\d*\b|X25519MLKEM768|\bML-?DSA(?:-?\d+)?\b|\bSLH-?DSA\b|\bkyber\d*\b|\bdilithium\d*\b/i },
@@ -30,30 +31,18 @@ export const PATTERNS = [
 
 const COMMENT_LINE = /^\s*(?:\/\/|#|\*|\/\*|<!--|--|;)/;
 
-function* walk(dir, root, stats) {
-    let entries;
-    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-        const p = join(dir, e.name);
-        if (e.isDirectory()) {
-            if (SKIP_DIRS.has(e.name)) { stats.skippedDirs += 1; continue; }
-            yield* walk(p, root, stats);
-        } else if (e.isFile()) {
-            const ext = extname(e.name).toLowerCase();
-            if (!CODE_EXT.has(ext) && !KEY_EXT.has(ext)) continue;
-            if (/\.min\.(js|css)$/.test(e.name)) continue;
-            let size;
-            try { size = statSync(p).size; } catch { continue; }
-            if (size > MAX_BYTES) { stats.skippedLarge += 1; continue; }
-            yield { path: p, rel: relative(root, p).replace(/\\/g, '/'), keyFile: KEY_EXT.has(ext) };
-        }
-    }
+/** Shorten a code line for the report and hide long string literals and tokens that may be secrets. */
+export function redactSnippet(line) {
+    return line.trim()
+        .replace(/(['"`])((?:(?!\1).){24,})\1/g, (m, q) => `${q}<redacted>${q}`)
+        .replace(/\b[A-Za-z0-9+/_-]{40,}={0,2}/g, '<redacted>')
+        .slice(0, 160);
 }
 
 /** Pure: scan one file's text. Returns [{rule, label, line, snippet}]. */
-export function scanText(text, { keyFile = false } = {}) {
+export function scanText(text, { keyFile = false, sensitive = false } = {}) {
     const hits = [];
-    const lines = text.split(/\r?\n/);
+    const lines = String(text).split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
         if (line.length > MAX_LINE) continue;
@@ -64,41 +53,91 @@ export function scanText(text, { keyFile = false } = {}) {
             if (!p.re.test(line)) continue;
             // A line naming the hybrid group is post-quantum, not classical ECDH or EdDSA.
             if ((p.rule === 'CODE_ECDH' || p.rule === 'CODE_EC_SIGNATURE') && /MLKEM|ML-KEM/i.test(line)) continue;
-            hits.push({ rule: p.rule, label: p.label, line: i + 1, snippet: p.hideSnippet ? '(key material hidden)' : line.trim().slice(0, 160) });
+            const snippet = p.hideSnippet ? '(key material hidden)' : sensitive ? '(line hidden: sensitive file)' : redactSnippet(line);
+            hits.push({ rule: p.rule, label: p.label, line: i + 1, snippet });
         }
     }
     return hits;
 }
 
-export function scanCode(dirs) {
+/** Simple glob for --exclude: * matches within a path segment, ** across segments. */
+export function globToRegExp(glob) {
+    const g = String(glob).replace(/\\/g, '/').replace(/^\.\//, '');
+    const re = g.replace(/[.+^${}()|[\]]/g, '\\$&').replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/\u0000/g, '.*');
+    return new RegExp(`(^|/)${re}(/|$)`);
+}
+
+function classify(name) {
+    const ext = extname(name).toLowerCase();
+    const lower = name.toLowerCase();
+    if (KEY_EXT.has(ext)) return { keyFile: true, sensitive: false };
+    if (SENSITIVE_NAME.test(name)) return { keyFile: false, sensitive: true };
+    if (CODE_EXT.has(ext) || EXTRA_NAMES.has(lower) || lower.startsWith('dockerfile.')) return { keyFile: false, sensitive: false };
+    return null;
+}
+
+function* walk(dir, root, stats, excludes) {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { stats.unreadable += 1; return; }
+    for (const e of entries) {
+        const p = join(dir, e.name);
+        const rel = relative(root, p).replace(/\\/g, '/');
+        if (excludes.some((re) => re.test(rel))) { stats.excluded += 1; continue; }
+        if (e.isDirectory()) {
+            if (SKIP_DIRS.has(e.name)) { stats.skippedDirs += 1; continue; }
+            yield* walk(p, root, stats, excludes);
+        } else if (e.isFile()) { // symlinks are not followed, which also avoids loops
+            const kind = classify(e.name);
+            if (!kind || /\.min\.(js|css)$/.test(e.name)) continue;
+            let size;
+            try { size = statSync(p).size; } catch { continue; }
+            if (size > MAX_BYTES) { stats.skippedLarge += 1; continue; }
+            yield { path: p, rel, ...kind };
+        }
+    }
+}
+
+/**
+ * Scan directories or single files. Options: { exclude: ['test/fixtures/**', '*.spec.js'] }.
+ * Throws if a path does not exist, so a typo never reports "no findings".
+ */
+export function scanCode(paths, { exclude = [] } = {}) {
     const out = { findings: [], inventory: [], notes: [] };
-    const stats = { files: 0, skippedDirs: 0, skippedLarge: 0 };
+    const stats = { files: 0, skippedDirs: 0, skippedLarge: 0, excluded: 0, unreadable: 0 };
+    const excludes = exclude.map(globToRegExp);
     const classicalFiles = new Set();
-    for (const dir of dirs) {
-        for (const f of walk(dir, dir, stats)) {
+    const list = Array.isArray(paths) ? paths : [paths];
+    for (const input of list) {
+        const abs = resolve(String(input));
+        if (!existsSync(abs)) throw new Error(`Path not found: ${input}`);
+        const isFile = statSync(abs).isFile();
+        const root = isFile ? dirname(abs) : abs;
+        const prefix = basename(root);
+        const files = isFile
+            ? [{ path: abs, rel: basename(abs), ...(classify(basename(abs)) || { keyFile: false, sensitive: false }) }]
+            : walk(abs, abs, stats, excludes);
+        for (const f of files) {
             let text;
-            try { text = readFileSync(f.path, 'utf8'); } catch { continue; }
+            try { text = readFileSync(f.path, 'utf8'); } catch { stats.unreadable += 1; continue; }
+            if (text.includes('\u0000')) continue; // binary
             stats.files += 1;
-            const hits = scanText(text, { keyFile: f.keyFile });
+            const hits = scanText(text, f);
             if (!hits.length) continue;
+            const target = `${prefix}/${f.rel}`;
             const byRule = new Map();
             for (const h of hits) {
                 if (!byRule.has(h.rule)) byRule.set(h.rule, []);
                 byRule.get(h.rule).push(h);
-                if (!['CODE_PQC_PRESENT', 'CODE_PRIVATE_KEY'].includes(h.rule)) classicalFiles.add(f.rel);
+                if (!['CODE_PQC_PRESENT', 'CODE_PRIVATE_KEY'].includes(h.rule)) classicalFiles.add(target);
             }
-            for (const [rule, list] of byRule) {
-                const first = list[0];
-                out.findings.push({
-                    rule, target: `${basename(dir)}/${f.rel}`, source: 'code',
-                    evidence: `${list.length} line(s), first at line ${first.line}: ${first.snippet}`,
-                    locations: list.map((h) => h.line),
-                });
+            for (const [rule, hs] of byRule) {
+                const first = hs[0];
+                out.findings.push({ rule, target, source: 'code', evidence: `${hs.length} line(s), first at line ${first.line}: ${first.snippet}`, locations: hs.map((h) => h.line) });
             }
-            out.inventory.push({ asset: `${basename(dir)}/${f.rel}`, kind: 'code', algorithms: [...new Set(hits.map((h) => h.label))] });
+            out.inventory.push({ asset: target, kind: 'code', algorithms: [...new Set(hits.map((h) => h.label))] });
         }
     }
-    out.notes.push(`Scanned ${stats.files} files; skipped ${stats.skippedDirs} dependency/build folders and ${stats.skippedLarge} files over 1.5 MB. Comment-only lines are ignored except for private keys.`);
+    out.notes.push(`Scanned ${stats.files} file(s); skipped ${stats.skippedDirs} dependency/build folder(s), ${stats.skippedLarge} file(s) over 1.5 MB, ${stats.excluded} excluded path(s)${stats.unreadable ? `, ${stats.unreadable} unreadable` : ''}. Comment-only lines are ignored except for private keys; .env files are scanned but their lines are never shown.`);
     if (classicalFiles.size) out.notes.push(`Crypto-agility signal: algorithm names appear directly in ${classicalFiles.size} file(s). Moving them behind one crypto layer makes the next migration a configuration change.`);
     return out;
 }

@@ -1,14 +1,14 @@
 {
-  "hosts": ["example.com", "api.example.com", "internal.example.com:8443"],
+  "hosts": ["your-domain.com", "api.your-domain.com", "internal.your-domain.com:8443"],
   "code": ["./src", "./server"],
+  "exclude": ["test/fixtures/**", "*.spec.js"],
   "nginx": {
     "config": "./nginx-T.txt",
-    "nginxV": "./nginx-V.txt",
-    "openssl": null
+    "nginxV": "./nginx-V.txt"
   },
   "aws": {
-    "profile": "readonly",
-    "region": "us-east-1"
+    "profile": "your-readonly-profile",
+    "regions": ["us-east-1", "eu-west-1"]
   },
   "shelfLifeYears": 7,
   "migrationYears": 3,

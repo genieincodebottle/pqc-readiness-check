@@ -3,15 +3,24 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scanText, scanCode } from '../src/scan-code.js';
+import { scanText, scanCode, redactSnippet } from '../src/scan-code.js';
 
 const rules = (text, opts) => [...new Set(scanText(text, opts).map((h) => h.rule))].sort();
+const tree = (files) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pqc-code-'));
+    for (const [p, body] of Object.entries(files)) {
+        mkdirSync(join(dir, p, '..'), { recursive: true });
+        writeFileSync(join(dir, p), body);
+    }
+    return dir;
+};
 
 test('finds RSA signing, encryption and keygen across languages', () => {
     assert.deepEqual(rules("jwt.sign(payload, key, { algorithm: 'RS256' })"), ['CODE_RSA_SIGNATURE']);
     assert.deepEqual(rules('const out = crypto.publicEncrypt(pub, buf);'), ['CODE_RSA_ENCRYPTION']);
     assert.deepEqual(rules('key = rsa.generate_private_key(public_exponent=65537, key_size=2048)'), ['CODE_RSA_KEYGEN']);
     assert.deepEqual(rules('Cipher c = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");'), ['CODE_RSA_ENCRYPTION']);
+    assert.deepEqual(rules('priv, _ := rsa.GenerateKey(rand.Reader, 2048)'), ['CODE_RSA_KEYGEN']);
 });
 
 test('finds elliptic-curve use but treats the hybrid group as post-quantum', () => {
@@ -36,16 +45,48 @@ test('comment-only lines are ignored, except committed private keys', () => {
     assert.equal(hits[0].snippet, '(key material hidden)');
 });
 
-test('scanCode walks a tree, skips dependency folders and groups by file', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'pqc-code-'));
-    mkdirSync(join(dir, 'src'));
-    mkdirSync(join(dir, 'node_modules', 'lib'), { recursive: true });
-    writeFileSync(join(dir, 'src', 'auth.js'), "sign(a, { algorithm: 'RS256' });\nverify(b, { algorithm: 'RS256' });\n");
-    writeFileSync(join(dir, 'node_modules', 'lib', 'x.js'), "crypto.publicEncrypt(k, b)\n");
-    writeFileSync(join(dir, 'README.md'), "RS256 in docs is not scanned\n");
+test('snippets hide long strings and tokens that may be secrets', () => {
+    const s = redactSnippet("jwt.sign(p, 'super-secret-signing-value-123456', { algorithm: 'RS256' })");
+    assert.ok(!s.includes('super-secret'));
+    assert.match(s, /RS256/);
+    assert.ok(!redactSnippet(`token = ${'A'.repeat(60)}`).includes('AAAA'));
+});
+
+test('.env files are scanned but their lines are never shown', () => {
+    const dir = tree({ '.env': 'JWT_ALG="RS256"\n' });
     const out = scanCode([dir]);
-    assert.equal(out.findings.length, 1);
     assert.equal(out.findings[0].rule, 'CODE_RSA_SIGNATURE');
-    assert.deepEqual(out.findings[0].locations, [1, 2]);
+    assert.match(out.findings[0].evidence, /line hidden: sensitive file/);
+    assert.ok(!out.findings[0].evidence.includes('JWT_ALG'));
+});
+
+test('walks a tree, skips dependency folders and docs, groups by file', () => {
+    const dir = tree({
+        'src/auth.js': "sign(a, { algorithm: 'RS256' });\nverify(b, { algorithm: 'RS256' });\n",
+        'node_modules/lib/x.js': 'crypto.publicEncrypt(k, b)\n',
+        'README.md': 'RS256 in docs is not scanned\n',
+        'Dockerfile': 'RUN ssh-keygen -t rsa -f /k\n',
+    });
+    const out = scanCode([dir]);
+    const ids = out.findings.map((f) => f.rule).sort();
+    assert.deepEqual(ids, ['CODE_RSA_KEYGEN', 'CODE_RSA_SIGNATURE']);
+    assert.deepEqual(out.findings.find((f) => f.rule === 'CODE_RSA_SIGNATURE').locations, [1, 2]);
     assert.match(out.notes.join(' '), /Crypto-agility signal/);
+});
+
+test('exclude globs skip matching paths', () => {
+    const dir = tree({ 'src/a.js': "x('RS256')\n", 'test/fixtures/keys.js': "x('RS256')\n", 'src/a.spec.js': "x('RS256')\n" });
+    const out = scanCode([dir], { exclude: ['test/fixtures/**', '*.spec.js'] });
+    assert.deepEqual(out.findings.map((f) => f.target.split('/').slice(1).join('/')), ['src/a.js']);
+});
+
+test('accepts a single file, and fails loudly on a missing path', () => {
+    const dir = tree({ 'one.py': "alg = 'RS256'\n" });
+    assert.equal(scanCode([join(dir, 'one.py')]).findings.length, 1);
+    assert.throws(() => scanCode([join(dir, 'nope')]), /Path not found/);
+});
+
+test('binary files are skipped', () => {
+    const dir = tree({ 'blob.js': "\u0000\u0001 RS256 'RS256'" });
+    assert.equal(scanCode([dir]).findings.length, 0);
 });

@@ -28,6 +28,19 @@ test('markdown has every section and orders the plan by severity', () => {
     assert.ok(!/\u2014/.test(md), 'no em dashes in the report');
 });
 
+test('untrusted text cannot inject HTML or break tables', () => {
+    const r = sample();
+    r.findings[0].evidence = 'line: <img src=x onerror=alert(1)> | pipe';
+    r.findings[0].target = 'evil`target';
+    r.inventory.push({ asset: 'a|b<script>', kind: 'tls-endpoint' });
+    r.notes.push('<b>bold</b>');
+    const md = buildMarkdown(r);
+    assert.ok(!md.includes('<img') && !md.includes('<script>') && !md.includes('<b>'));
+    assert.match(md, /&lt;img src=x/);
+    assert.match(md, /`evil'target`/);
+    assert.match(md, /a\\\|b&lt;script&gt;/);
+});
+
 test('json keeps findings, plan and scenarios', () => {
     const j = sample();
     assert.equal(j.summary.worst, 'critical');
