@@ -16,7 +16,7 @@ RSA and elliptic-curve cryptography protect most key exchange and digital signat
 ## Contents
 
 - [What it checks](#what-it-checks)
-- [Quick start](#quick-start)
+- [Install and run](#install-and-run)
 - [What you get](#what-you-get)
 - [Commands and options](#commands-and-options)
 - [Use as a library](#use-as-a-library)
@@ -37,23 +37,36 @@ RSA and elliptic-curve cryptography protect most key exchange and digital signat
 
 ---
 
-## Quick start
+## Install and run
 
-Needs **Node 22 or later**. To check websites, Node must also be able to offer ML-KEM: `node -p process.versions.openssl` should print 3.5 or later.
+### 1. Check Node.js
 
-Replace `your-domain.com` with your own website or API:
+```bash
+node -v                          # must print v22 or later
+node -p process.versions.openssl # must print 3.5 or later (needed for website checks)
+```
+
+If either is lower, or `node` is not found, install the current LTS version from [nodejs.org](https://nodejs.org) and open a new terminal.
+
+### 2. Pick how to run it
+
+| Way | Setup | Then run checks with |
+|---|---|---|
+| **Run once, no install** (easiest) | Nothing | `npx pqc-readiness-check` |
+| **Install the command** (for regular use) | `npm install -g pqc-readiness-check` | `pqc-check` |
+| **From the source code** | `git clone https://github.com/genieincodebottle/pqc-readiness-check.git` then `cd pqc-readiness-check` | `node bin/pqc-check.js` |
+
+All three run the same tool. The examples below use `pqc-check`; if you did not install it, use `npx pqc-readiness-check` in its place.
+
+### 3. Run your first check
+
+Replace `your-domain.com` with your own website or API. A full URL such as `https://your-domain.com/` works too.
 
 ```bash
 npx pqc-readiness-check hosts your-domain.com
 ```
 
-Or clone the repository and run it from there:
-
-```bash
-git clone https://github.com/genieincodebottle/pqc-readiness-check.git
-cd pqc-readiness-check
-node bin/pqc-check.js hosts your-domain.com
-```
+The first time, `npx` asks `Ok to proceed? (y)`. Type `y`. The report is saved as `pqc-report.md` and `pqc-report.json` in the folder you ran the command from. Open the `.md` file in any editor or Markdown viewer.
 
 For example, `hosts example.com` printed this on 2026-12-03:
 
@@ -69,6 +82,16 @@ JSON:   pqc-report.json
 ```
 
 The info finding is good news: the site already accepts hybrid post-quantum key exchange.
+
+### If something goes wrong
+
+| You see | Fix |
+|---|---|
+| `pqc-check` is not recognized | It is not installed. Run `npm install -g pqc-readiness-check`, or use `npx pqc-readiness-check` instead |
+| PowerShell: running scripts is disabled | Run `pqc-check.cmd` instead of `pqc-check`, or use Command Prompt |
+| `No matching version found` right after a new release | npm is still processing it. Wait a few minutes, then add `--prefer-online` after `npx` |
+| `Host checks need Node built with OpenSSL 3.5 or later` | Install the current Node.js LTS from [nodejs.org](https://nodejs.org) |
+| A host shows as unreachable | Check the spelling of the domain, and that you can open it in a browser from the same machine |
 
 ---
 
@@ -88,17 +111,15 @@ A Markdown report for people and a JSON file for tools. See the [sample report](
 
 ## Commands and options
 
-Every value below is a placeholder. Use your own domains, folders, files, AWS profile and regions.
+Every value below is a placeholder. Use your own domains, folders, files, AWS profile and regions. Without the global install, write `npx pqc-readiness-check` where it says `pqc-check`.
 
-| Command | Example |
-|---|---|
-| `hosts` | `pqc-check hosts your-domain.com api.your-domain.com:8443` |
-| `code` | `pqc-check code ./src --exclude "test/fixtures/**"` |
-| `nginx` | On the server: `sudo nginx -T > nginx-T.txt` and `nginx -V 2> nginx-V.txt`, then `pqc-check nginx nginx-T.txt --nginx-v nginx-V.txt` |
-| `aws` | `pqc-check aws --profile your-readonly-profile --regions us-east-1,eu-west-1` |
-| `all` | `pqc-check all --config pqc.config.json` (see the [example config](examples/pqc.config.example.json)) |
-
-`pqc-check` is the installed command. Without installing, use `npx pqc-readiness-check` or `node bin/pqc-check.js` in its place.
+| Command | Example | Before you run it |
+|---|---|---|
+| `hosts` | `pqc-check hosts your-domain.com api.your-domain.com:8443` | Nothing. Any site you can reach from your machine |
+| `code` | `pqc-check code ./src --exclude "test/fixtures/**"` | Point it at your project folder |
+| `nginx` | `pqc-check nginx nginx-T.txt --nginx-v nginx-V.txt` | On the nginx server, save the config first: `sudo nginx -T > nginx-T.txt` and `nginx -V 2> nginx-V.txt`. Copy both files to where you run the check |
+| `aws` | `pqc-check aws --profile your-readonly-profile --regions us-east-1,eu-west-1` | Install the [AWS CLI](https://aws.amazon.com/cli/) and sign in (`aws configure`). A read-only profile is enough |
+| `all` | `pqc-check all --config pqc.config.json` | Copy the [example config](examples/pqc.config.example.json) and fill in your own values |
 
 | Option | Purpose |
 |---|---|
