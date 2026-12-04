@@ -2,6 +2,16 @@
 
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/): while below 1.0, a minor version may change the library API or report format.
 
+## [0.2.4] - 2026-12-04
+
+No code changes.
+
+### Changed
+
+- README quick start: explicit steps to install Node.js (with commands for Windows, macOS and Linux) and the tool (`npm install -g pqc-readiness-check`, then `pqc-check`); running without installing (`npx`) is shown as the alternative. Troubleshooting covers "`pqc-check` is not recognized".
+- Demo GIF shows the install step and uses `pqc-check`, in a black (OLED) terminal style.
+- Author and copyright: Rajesh Srivastava ([@genieincodebottle](https://github.com/genieincodebottle)).
+
 ## [0.2.3] - 2026-12-03
 
 ### Security
