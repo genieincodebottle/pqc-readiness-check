@@ -34,7 +34,10 @@
   },
   "sideEffects": false,
   "keywords": ["post-quantum", "post-quantum-cryptography", "pqc", "ml-kem", "ml-dsa", "tls", "cryptography", "crypto-agility", "security", "audit", "aws", "azure", "gcp", "kubernetes", "nginx", "ssh", "dnssec", "jwks", "vpn", "cli"],
-  "author": "genieincodebottle",
+  "author": {
+    "name": "Rajesh Srivastava",
+    "url": "https://github.com/genieincodebottle"
+  },
   "license": "MIT",
   "homepage": "https://github.com/genieincodebottle/pqc-readiness-check#readme",
   "bugs": {

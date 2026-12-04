@@ -11,21 +11,37 @@ RSA and elliptic-curve cryptography protect most connections and signatures toda
 
 **This tool finds where you still depend on them, rates the risk, and gives you a step-by-step plan.** It only reads and never changes anything. Free, open source, no dependencies.
 
-![pqc-readiness-check scanning a website and a code folder, then opening the HTML report](https://raw.githubusercontent.com/genieincodebottle/pqc-readiness-check/main/assets/demo.gif)
+![Installing pqc-readiness-check with npm, scanning a website and a code folder, then opening the HTML report](https://raw.githubusercontent.com/genieincodebottle/pqc-readiness-check/main/assets/demo.gif)
 
 ## Quick start
 
-**1.** Install [Node.js](https://nodejs.org) 22 or later (the LTS version). Check with `node -v`.
+**1. Install Node.js 22 or later.** It comes with `npm`, which installs the tool.
 
-**2.** Check your website. Replace `your-domain.com` with your own:
+| Your system | Command |
+|---|---|
+| Windows | `winget install OpenJS.NodeJS.LTS` |
+| macOS | `brew install node` |
+| Linux | Follow [nodejs.org/download](https://nodejs.org/en/download) (distribution packages are often too old) |
+
+Or download the LTS installer from [nodejs.org](https://nodejs.org). Then open a **new** terminal and check that `node -v` prints v22 or later.
+
+**2. Install the tool:**
 
 ```bash
-npx pqc-readiness-check hosts your-domain.com --html
+npm install -g pqc-readiness-check
 ```
 
-The first time, `npx` asks `Ok to proceed? (y)`. Type `y`.
+This adds the `pqc-check` command. Check it with `pqc-check --version`.
 
-**3.** Open `pqc-report.html` from the same folder in your browser. It lists what to fix first.
+**3. Check your website.** Replace `your-domain.com` with your own:
+
+```bash
+pqc-check hosts your-domain.com --html
+```
+
+**4. Open `pqc-report.html`** (saved in the folder you ran the command from) in your browser. It lists what to fix first.
+
+**Prefer not to install?** Skip step 2 and put `npx pqc-readiness-check` in place of `pqc-check`: `npx pqc-readiness-check hosts your-domain.com --html`. The first time, `npx` asks `Ok to proceed? (y)`; type `y`.
 
 ### Other ways to run it
 
@@ -105,6 +121,7 @@ TypeScript types included. See [Use as a library](docs/USAGE.md#use-as-a-library
 | You see | Fix |
 |---|---|
 | `Host checks need Node built with OpenSSL 3.5 or later` | Install the current Node.js LTS from [nodejs.org](https://nodejs.org) |
+| `pqc-check` is not recognized (or "command not found") | Open a new terminal after installing. If it still fails, use `npx pqc-readiness-check` instead |
 | PowerShell: running scripts is disabled | Run `pqc-check.cmd`, or use Command Prompt |
 | A host shows as unreachable | Check the spelling, and that the site opens in your browser |
 
@@ -114,4 +131,4 @@ More in [troubleshooting](docs/USAGE.md#troubleshooting).
 
 [Usage guide](docs/USAGE.md) · [All rules](docs/RULES.md) · [Changelog](CHANGELOG.md) · [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-[MIT](LICENSE) licensed. Contributions welcome, from false-positive reports to new scanners.
+[MIT](LICENSE) licensed. Created and maintained by Rajesh Srivastava ([@genieincodebottle](https://github.com/genieincodebottle)). Contributions welcome, from false-positive reports to new scanners.
