@@ -4,7 +4,7 @@
 # Cloud checks (aws, azure, gcp, k8s) need those CLIs, which this image does not include.
 
 # node:24-alpine, pinned by digest (Dependabot keeps it current).
-FROM node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 
 LABEL org.opencontainers.image.title="pqc-readiness-check" \
       org.opencontainers.image.description="Find RSA and elliptic-curve cryptography, rate post-quantum risk, get a mitigation plan. Read-only." \
